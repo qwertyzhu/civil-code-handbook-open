@@ -74,6 +74,7 @@ export interface MountedCaseBrief {
   source: string;
   title: string;
   holdingGist: string;
+  isTeachingExample?: boolean;
 }
 
 export interface StatuteArticle {
@@ -152,6 +153,7 @@ export interface AuthoritativeCase {
   holdingGist: string;
   analysis: string;
   linkedArticles: number[];
+  isTeachingExample?: boolean;
   verifyUrl?: string;
   secondaryUrl?: string;
   verifyLabel?: string;

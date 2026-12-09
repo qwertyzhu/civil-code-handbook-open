@@ -485,6 +485,7 @@ EXTRA_AUTHORITATIVE_CASES = [
         "holdingGist": "一方依约申请解除财产保全措施后，另一方违反诚实信用原则不履行和解协议，并在和解协议违约金诉讼中请求减少违约金的，人民法院对违约方要求减少违约金的请求不予支持。",
         "analysis": "防范“假和解、骗解封、真逃债”！与《合同编通则解释》第65条第2款“恶意违约的当事人一方请求减少违约金的，人民法院一般不予支持”一脉相承。",
         "linkedArticles": [7, 585, 584],
+        "isTeachingExample": False,
         "verifyUrl": "https://www.court.gov.cn/zixun/xiangqing/331231.html",
         "verifyLabel": "最高法官网第30批指导案例公报原文",
         "verifyQuery": "指导案例166号 北京隆昌伟业贸易有限公司"
@@ -497,6 +498,7 @@ EXTRA_AUTHORITATIVE_CASES = [
         "holdingGist": "代位权诉讼执行中因相对人无可供执行财产而终结本次执行程序，债权人就未实际获得清偿的债权另行向债务人主张权利的，人民法院应予支持。",
         "analysis": "明确《民法典》第537条代位权诉讼中主债权债务消灭的前提是次债务人“实际履行了清偿义务”，未实际回款前不影响回头追索主债务人！",
         "linkedArticles": [535, 537],
+        "isTeachingExample": False,
         "verifyUrl": "https://www.court.gov.cn/zixun/xiangqing/331231.html",
         "verifyLabel": "最高法官网第30批指导案例公报原文",
         "verifyQuery": "指导案例167号 北京大唐燃料有限公司"
@@ -509,20 +511,22 @@ EXTRA_AUTHORITATIVE_CASES = [
         "holdingGist": "以不动产提供抵押担保，抵押人未依抵押合同约定办理抵押登记的，不影响抵押合同的效力；债权人依据抵押合同主张抵押人在抵押物价值范围内承担违约赔偿责任的，人民法院应予支持（抵押权人对未办登记有过错的相应减责）。",
         "analysis": "《民法典》第215条物债区分原则与《担保制度解释》第46条核心实务典范。",
         "linkedArticles": [215, 388, 402],
+        "isTeachingExample": False,
         "verifyUrl": "https://www.court.gov.cn/zixun/xiangqing/331231.html",
         "verifyLabel": "最高法官网第30批指导案例公报原文",
         "verifyQuery": "指导案例168号 中信银行股份有限公司东莞分行诉陈志华"
     },
     {
         "id": "spc-caselib-danbao-01",
-        "source": "人民法院案例库参考案例规则",
-        "title": "公司法定代表人未经股东会决议对外关联担保善意审查案",
+        "source": "教学示例（非实录个案 · 规则参考）",
+        "title": "公司法定代表人未经股东会决议对外关联担保善意审查（教学示例）",
         "facts": "实业公司法定代表人未经股东会决议，为实控人关联企业贷款提供连带责任保证，债权人未核对公司章程关于关联担保须经股东会决议的规定。",
         "holdingGist": "接受公司为关联方提供担保时，负有审查公司章程及适格股东会决议的形式审查义务。未尽合理审查义务的不构成善意相对人，保证合同对公司不发生效力；双方均有过错的，公司承担债务人不能清偿部分不超过二分之一的赔偿责任。",
         "analysis": "精准诠释《民法典》第61条、第504条、新《公司法》第15条与《担保制度解释》第7条、第17条的联动适用。",
         "linkedArticles": [61, 388, 504],
+        "isTeachingExample": True,
         "verifyUrl": "https://rmfyalk.court.gov.cn/",
-        "verifyLabel": "前往人民法院案例库核验同类参考案例",
+        "verifyLabel": "前往人民法院案例库检索真实参考案例",
         "verifyQuery": "公司为股东或者实际控制人提供关联担保 善意审查"
     },
     {
@@ -533,68 +537,74 @@ EXTRA_AUTHORITATIVE_CASES = [
         "holdingGist": "有限责任公司股权分期支付转让款中发生受让人延迟或者拒付等违约情形，转让人要求解除双方签订的股权转让合同的，不适用分期付款买卖中未付到期价款达五分之一即可解除合同的规定。",
         "analysis": "区分普通消费动产分期买卖与商事股权交易稳定性保护，防止转让人借股权升值利用分期逾期条款收回股权。",
         "linkedArticles": [634, 563, 646],
+        "isTeachingExample": False,
         "verifyUrl": "https://www.court.gov.cn/shenpan/gengduo/77.html",
         "verifyLabel": "最高法官网指导性案例专栏核查",
         "verifyQuery": "指导案例67号 汤长龙诉周士海股权转让纠纷案"
     },
     {
         "id": "spc-gazette-baoli",
-        "source": "人民法院案例库 / 最高法典型规则",
-        "title": "商业保理中虚构基础应收账款不得对抗善意保理人案",
+        "source": "教学示例（非实录个案 · 规则参考）",
+        "title": "商业保理中虚构基础应收账款不得对抗善意保理人（教学示例）",
         "facts": "买卖双方合谋签订无真实货物交付的背景合同并向保理人出具《应收账款确认函》，套取融资款后债务人以基础交易系通谋虚伪无效抗辩拒付。",
         "holdingGist": "债权人与债务人虚构应收账款作为转让标的与保理人订立保理合同的，只要保理人受让时不知虚构事实，虚构应收账款的债务人不得以应收账款不存在对抗善意保理人。",
         "analysis": "《民法典》第763条是第146条通谋虚伪无效不得对抗善意第三人的具体化商事外观保护规则。",
         "linkedArticles": [146, 761, 763],
+        "isTeachingExample": True,
         "verifyUrl": "https://rmfyalk.court.gov.cn/",
-        "verifyLabel": "前往人民法院案例库检索第763条参考案例",
+        "verifyLabel": "前往人民法院案例库检索真实参考案例",
         "verifyQuery": "保理合同 虚构应收账款 民法典第七百六十三条"
     },
     {
         "id": "spc-caselib-yuyue",
-        "source": "人民法院案例库 / 合同编通则解释典型规则",
-        "title": "商品房认购预约合同磋商违背诚信违约赔偿案",
+        "source": "教学示例（非实录个案 · 规则参考）",
+        "title": "商品房认购预约合同磋商违背诚信违约赔偿（教学示例）",
         "facts": "买受人签署《认购书》并交纳定金，约定15日内签正式网签合同。后出卖人在磋商本约时强加明显背离预约内容的苛刻条件致本约未能签订。",
         "holdingGist": "预约合同生效后，一方在磋商订立本约合同时提出明显背离预约合同约定的条件导致未能订立本约的，构成违反预约合同义务，应适用定金罚则或赔偿对方合理信赖及交易机会损失。",
         "analysis": "紧扣《民法典》第495条与《合同编通则解释》第6-8条诚信磋商标准。",
         "linkedArticles": [495, 587],
+        "isTeachingExample": True,
         "verifyUrl": "https://gongbao.court.gov.cn/Details/f4722cf61c92a585f04b2ecd334f5b.html",
         "verifyLabel": "核对最高法《合同编通则解释》公报原文",
         "verifyQuery": "预约合同 违背诚信原则 赔偿损失"
     },
     {
         "id": "spc-caselib-daiweiquan",
-        "source": "人民法院案例库 / 合同编通则解释典型规则",
-        "title": "债权人代位权诉讼管辖与次债权仲裁协议衔接案",
+        "source": "教学示例（非实录个案 · 规则参考）",
+        "title": "债权人代位权诉讼管辖与次债权仲裁协议衔接（教学示例）",
         "facts": "债务人怠于通过诉讼或仲裁主张到期工程结算款，债权人向次债务人住所地法院提起代位权诉讼，次债务人以其与债务人订有仲裁协议提出异议。",
         "holdingGist": "代位权诉讼由次债务人住所地法院管辖；债务人与次债务人之间的仲裁协议不当然剥夺代位债权人诉权，次债务人在首次开庭前申请仲裁的，法院可中止代位权诉讼。",
         "analysis": "《民法典》第535条、第537条与《合同编通则解释》第35-36条实务标准。",
         "linkedArticles": [535, 537],
+        "isTeachingExample": True,
         "verifyUrl": "https://gongbao.court.gov.cn/Details/f4722cf61c92a585f04b2ecd334f5b.html",
         "verifyLabel": "核对最高法《合同编通则解释》第35-36条原文",
         "verifyQuery": "债权人代位权诉讼 仲裁协议 管辖"
     },
     {
         "id": "spc-caselib-yiwudizhai",
-        "source": "最高法公报 / 合同编通则解释第27-28条规则",
-        "title": "债务履行期届满后达成以物抵债协议未履行之新旧债选择权案",
+        "source": "教学示例（非实录个案 · 规则参考）",
+        "title": "债务履行期届满后达成以物抵债协议未履行之新旧债选择权（教学示例）",
         "facts": "借款到期后双方签订《以房抵债协议》抵顶欠款，但债务人迟迟不配合办理过户，债权人诉请恢复按原借款合同偿还本息。",
         "holdingGist": "债务履行期限届满后达成的以物抵债协议，除非当事人明确约定消灭旧债，否则债务人不履行以物抵债协议的，债权人既可请求履行以物抵债协议，也可恢复请求履行原金钱债务。",
         "analysis": "结合《合同编通则解释》第27-28条：期前以物抵债适用流押清算规则（第401条），期后以物抵债赋予债权人双重选择权。",
         "linkedArticles": [401, 509, 577],
+        "isTeachingExample": True,
         "verifyUrl": "https://gongbao.court.gov.cn/Details/f4722cf61c92a585f04b2ecd334f5b.html",
         "verifyLabel": "核对最高法《合同编通则解释》第27-28条原文",
         "verifyQuery": "履行期限届满后 以物抵债 原债务"
     },
     {
         "id": "spc-caselib-fuqigongzhai",
-        "source": "人民法院案例库参考案例规则",
-        "title": "夫妻一方单方大额举债转入独资控股企业之共同债务排除案",
+        "source": "教学示例（非实录个案 · 规则参考）",
+        "title": "夫妻一方单方大额举债转入独资控股企业之共同债务排除（教学示例）",
         "facts": "丈夫婚内单方立据大额借款用于其独资控制企业周转，妻子未签字追认亦未参与公司经营管理，债权人诉请夫妻连带偿还。",
         "holdingGist": "夫妻一方以个人名义超出家庭日常生活需要所负债务，款项进入一方单方经营控制的企业且债权人未能举证证明配偶参与共同经营或债务利益实际用于家庭共同生活的，不认定为夫妻共同债务。",
         "analysis": "明确《民法典》第1064条第2款由债权人承担举证责任的刚性边界。",
         "linkedArticles": [1064, 679],
+        "isTeachingExample": True,
         "verifyUrl": "https://rmfyalk.court.gov.cn/",
-        "verifyLabel": "前往人民法院案例库检索第1064条参考案例",
+        "verifyLabel": "前往人民法院案例库检索真实参考案例",
         "verifyQuery": "夫妻共同债务 共同生产经营 举证责任"
     }
 ]
@@ -1102,6 +1112,7 @@ def parse_cases(articles_by_no: dict[int, dict]) -> list[dict]:
             "holdingGist": gist,
             "analysis": "",
             "linkedArticles": sorted(linked),
+            "isTeachingExample": False,
             "verifyUrl": "https://www.court.gov.cn/zixun/gengduo/104.html",
             "verifyLabel": "前往最高法典型案例专栏核验原文",
             "verifyQuery": sub_title or title,
@@ -1118,6 +1129,7 @@ def parse_cases(articles_by_no: dict[int, dict]) -> list[dict]:
                     "source": c["source"],
                     "title": c["title"],
                     "holdingGist": c["holdingGist"],
+                    "isTeachingExample": bool(c.get("isTeachingExample", False)),
                 })
 
     return all_cases
@@ -1139,7 +1151,7 @@ def main() -> None:
     sister_law_count = sum(1 for d in companion_docs if d["groupKind"] != "interp")
 
     corpus = {
-        "version": "2026.11.2-pan-civil",
+        "version": "2026.12.09-open-v1.0.1",
         "stats": {
             "totalArticles": len(articles),
             "sTierCount": s_count,

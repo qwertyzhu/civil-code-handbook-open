@@ -23,7 +23,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = fs.existsSync(path.join(__dirname, 'dist'))
   ? __dirname
   : path.resolve(__dirname, '..');
-const DIST_DIR = path.join(ROOT_DIR, 'dist');
+const DIST_DIR = process.env.DIST_DIR
+  ? path.resolve(process.env.DIST_DIR)
+  : path.join(ROOT_DIR, 'dist');
 const STORAGE_DIR = process.env.STORAGE_DIR
   ? path.resolve(process.env.STORAGE_DIR)
   : path.join(__dirname, 'storage');
@@ -1738,6 +1740,16 @@ if (fs.existsSync(DIST_DIR)) {
   );
   app.get('{*splat}', (req, res, next) => {
     if (req.path.startsWith('/api/')) return next();
+    const ext = path.extname(req.path).toLowerCase();
+    const isStaticAssetPath =
+      req.path.startsWith('/assets/') ||
+      req.path.startsWith('/data/') ||
+      (ext !== '' && ext !== '.html' && ext !== '.htm');
+    const accept = String(req.headers.accept || '').toLowerCase();
+    const acceptsHtml = !accept || accept.includes('text/html') || accept.includes('*/*');
+    if (isStaticAssetPath || !acceptsHtml) {
+      return res.status(404).type('text/plain; charset=utf-8').send('Not Found');
+    }
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     res.sendFile(path.join(DIST_DIR, 'index.html'));
   });

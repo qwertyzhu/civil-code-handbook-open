@@ -111,7 +111,8 @@ async function buildDockerDeployBundle() {
     working_dir: /app
     command: ["node", "server.mjs"]
     ports:
-      - "3721:3721"
+      # 默认仅绑定本机环回地址；如需局域网 / NAS 跨设备访问，请先填写强随机 HUB_ACCESS_TOKEN，再改为 "3721:3721"
+      - "127.0.0.1:3721:3721"
     environment:
       - TZ=Asia/Shanghai
       - PORT=3721
@@ -143,9 +144,9 @@ async function buildDockerDeployBundle() {
 ## 部署步骤
 
 1. 将本目录下全部文件上传至服务器或 NAS 目录（例如 \`/docker/civil-code-handbook\`）。
-2. 按需在 \`docker-compose.yml\` 中配置 \`HUB_ACCESS_TOKEN\`、AI 或 Notion 环境变量（均默认留空）。
+2. 按需在 \`docker-compose.yml\` 中配置 \`HUB_ACCESS_TOKEN\`、AI 或 Notion 环境变量（均默认留空）。**若需局域网/NAS 跨设备访问，请先填写强随机 \`HUB_ACCESS_TOKEN\`，再将端口映射改为 \`"3721:3721"\`**。
 3. 启动服务：\`docker compose up -d\`（或在 NAS Docker 图形界面导入项目）。
-4. 访问 \`http://<your-server-ip>:3721\`。
+4. 本机访问 \`http://127.0.0.1:3721\`（修改端口绑定后可通过 \`http://<your-server-ip>:3721\` 访问）。
 
 > **离线缓存说明**：浏览器仅在 **HTTPS** 或 \`http://localhost\` 安全上下文下启用 Service Worker 离线 PWA 缓存；普通局域网 HTTP 仍可正常同步与本地保存笔记，但无断网页面缓存。AI 问答、Notion/WebDAV/Gist 备份及跨端同步功能均需联网。
 `;

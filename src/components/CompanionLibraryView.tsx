@@ -55,6 +55,8 @@ interface CompanionLibraryViewProps {
   docs: CompanionLegalDoc[];
   selectedDocId: string;
   highlightItemId?: string | null;
+  asOfDate: string;
+  onChangeAsOfDate: (dateIso: string) => void;
   companionReadIds: Record<string, number>;
   articlesByNo: Map<number, StatuteArticle>;
   returnCivilArticle?: StatuteArticle | null;
@@ -80,6 +82,8 @@ export const CompanionLibraryView: React.FC<CompanionLibraryViewProps> = ({
   docs,
   selectedDocId,
   highlightItemId,
+  asOfDate,
+  onChangeAsOfDate,
   companionReadIds,
   articlesByNo,
   returnCivilArticle,
@@ -93,7 +97,6 @@ export const CompanionLibraryView: React.FC<CompanionLibraryViewProps> = ({
   onToggleCartItem,
 }) => {
   const [shelfFilter, setShelfFilter] = useState<string>('all');
-  const [asOfDate, setAsOfDate] = useState<string>(() => getLocalTodayIso());
   const [docSearch, setDocSearch] = useState('');
   const [itemFilter, setItemFilter] = useState('');
   const [activeSection, setActiveSection] = useState<string>('all');
@@ -276,13 +279,13 @@ export const CompanionLibraryView: React.FC<CompanionLibraryViewProps> = ({
               id="statute-as-of"
               type="date"
               value={asOfDate}
-              onChange={(e) => setAsOfDate(e.target.value || todayIso)}
+              onChange={(e) => onChangeAsOfDate(e.target.value || todayIso)}
               className="bg-surface text-ink border border-line rounded-md px-1.5 py-0.5 text-xs tabular-nums"
             />
             {asOfDate !== todayIso && (
               <button
                 type="button"
-                onClick={() => setAsOfDate(todayIso)}
+                onClick={() => onChangeAsOfDate(todayIso)}
                 className="text-[11px] text-accent hover:underline font-semibold whitespace-nowrap"
               >
                 回到今日

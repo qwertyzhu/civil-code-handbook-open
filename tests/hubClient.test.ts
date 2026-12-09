@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fetchHubAiStatus, saveHubAiConfigToServer } from '../src/lib/aiTutor';
-import { changeHubBaseUrl, hubEventsUrl } from '../src/lib/hubApi';
+import { changeHubBaseUrl, hubEventsUrl, isStaticHostingWithoutExplicitHub } from '../src/lib/hubApi';
 import { loadSyncConfig, saveSyncConfig } from '../src/lib/localStore';
 import { checkServerHealth, fetchNotionServerConfig, runWebdavBackup, saveBackupToLocalCloudDir } from '../src/lib/syncEngine';
 
@@ -81,5 +81,29 @@ describe('hub requests', () => {
     await checkServerHealth(openHub);
     expect(new Headers(fetchMock.mock.lastCall?.[1].headers).has('Authorization')).toBe(false);
     expect(hubEventsUrl(openHub, '/api/events/study')).toBe('/api/events/study');
+  });
+
+  it('skips automatic /api probes on static GitHub Pages when serverBaseUrl is empty', async () => {
+    expect(
+      isStaticHostingWithoutExplicitHub({ serverBaseUrl: '' }, { hostname: 'qwertyzhu.github.io' })
+    ).toBe(true);
+    expect(
+      isStaticHostingWithoutExplicitHub(
+        { serverBaseUrl: 'https://my-hub.example' },
+        { hostname: 'qwertyzhu.github.io' }
+      )
+    ).toBe(false);
+    expect(
+      isStaticHostingWithoutExplicitHub({ serverBaseUrl: '' }, { hostname: 'localhost' })
+    ).toBe(false);
+    expect(
+      isStaticHostingWithoutExplicitHub({ serverBaseUrl: '' }, { hostname: '192.168.1.10' })
+    ).toBe(false);
+
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('window', { location: { protocol: 'https:', hostname: 'qwertyzhu.github.io' } });
+    expect(await checkServerHealth({ serverBaseUrl: '', hubAccessToken: '' })).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

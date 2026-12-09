@@ -7,7 +7,13 @@ import type {
   UserNoteRecord,
 } from '../types';
 import { mergeSnapshots } from './localStore';
-import { hubEventsUrl, hubFetch, hubUrl, type HubConnection } from './hubApi';
+import {
+  hubEventsUrl,
+  hubFetch,
+  hubUrl,
+  isStaticHostingWithoutExplicitHub,
+  type HubConnection,
+} from './hubApi';
 
 const BACKUP_TARGETS_KEY = 'civil_code_backup_targets_v1';
 export const DEFAULT_NOTION_HUB_URL = '';
@@ -60,6 +66,7 @@ type SyncResult =
   | { merged: SyncSnapshot; ok: false; channel: string; error?: string };
 
 export async function checkServerHealth(hub: HubConnection): Promise<ServerHealthInfo | null> {
+  if (isStaticHostingWithoutExplicitHub(hub)) return null;
   try {
     const res = await hubFetch(hub, '/api/health', {
       method: 'GET',
@@ -78,7 +85,7 @@ export async function syncWithServer(
   currentDeviceId: string
 ): Promise<SyncResult> {
   // 通道 1：内置 SQLite / Cloudflare D1 同步接口 (/api/sync/:syncKey)
-  if (config.enableServerSync) {
+  if (config.enableServerSync && !isStaticHostingWithoutExplicitHub(config)) {
     try {
       const scope = hubNoteScope(config);
       const noteBases = Object.fromEntries(Object.entries(local.notes).flatMap(([id, note]) => {
@@ -125,7 +132,9 @@ export async function pullFromServer(
   currentDeviceId: string
 ): Promise<SyncResult> {
   const channel = 'SQLite 实时同步服务';
-  if (!config.enableServerSync) return { merged: local, ok: false, channel };
+  if (!config.enableServerSync || isStaticHostingWithoutExplicitHub(config)) {
+    return { merged: local, ok: false, channel };
+  }
   try {
     const response = await hubFetch(config, `/api/sync/${encodeURIComponent(config.syncKey)}`, {
       method: 'GET', cache: 'no-store', signal: AbortSignal.timeout(6000),
@@ -276,7 +285,11 @@ export function subscribeLiveSyncEvents(
   currentDeviceId: string,
   onRemoteUpdate: () => void
 ): () => void {
-  if (!config.enableServerSync || typeof EventSource === 'undefined') {
+  if (
+    !config.enableServerSync ||
+    isStaticHostingWithoutExplicitHub(config) ||
+    typeof EventSource === 'undefined'
+  ) {
     return () => {};
   }
   const url = hubEventsUrl(

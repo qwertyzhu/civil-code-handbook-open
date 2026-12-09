@@ -12,6 +12,7 @@ interface CommandPaletteProps {
   onClose: () => void;
   corpus: CorpusData;
   notes: Record<string, UserNoteRecord>;
+  asOfDate: string;
   onSelectArticle: (articleNo: number) => void;
   onSelectCompanionItem: (docId: string, itemId: string) => void;
 }
@@ -21,6 +22,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onClose,
   corpus,
   notes,
+  asOfDate,
   onSelectArticle,
   onSelectCompanionItem,
 }) => {
@@ -56,8 +58,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const sisterCount = corpus.companionDocs.length - interpCount;
 
   const results = useMemo<SearchHit[]>(
-    () => searchLegalCorpus(corpus, activeNotes, query, filterMode),
-    [corpus, activeNotes, query, filterMode]
+    () => searchLegalCorpus(corpus, activeNotes, query, filterMode, asOfDate),
+    [corpus, activeNotes, query, filterMode, asOfDate]
   );
 
   if (!open) return null;

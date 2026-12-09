@@ -66,6 +66,7 @@ import { CitationCartDrawer } from './components/CitationCartDrawer';
 import { DailyStudyModal } from './components/DailyStudyModal';
 import { NotebookHubView } from './components/NotebookHubView';
 import { buildAutoFlashcardForArticle } from './lib/autoCard';
+import { getLocalTodayIso } from './lib/legalDeadline';
 import {
   getActiveCards,
   getDueCards,
@@ -155,6 +156,9 @@ export const App: React.FC = () => {
   const [pwaState, setPwaState] = useState<PwaState>(() => getPwaState());
   const [themePref, setThemePref] = useState<ThemePreference>(() => loadThemePreference());
   const [settingsMenuOpen, setSettingsMenuOpen] = useState(false);
+  const todayIso = useMemo(() => getLocalTodayIso(), []);
+  // 全局效力查询基准日：贯穿法规库、同屏对照、全局检索(⌘K)与 AI 助教，不代表个案当然适用
+  const [asOfDate, setAsOfDate] = useState<string>(() => getLocalTodayIso());
   const isMac = useMemo(() => isApplePlatform(), []);
 
   useEffect(() => {
@@ -194,7 +198,7 @@ export const App: React.FC = () => {
   // 1. 加载离线优先法典与司法解释全量数据包（附带版本指纹防止旧版缓存冲突）
   useEffect(() => {
     if (corpus) return;
-    fetch('./data/corpus.json?v=20261209-pan-civil-v3')
+    fetch('./data/corpus.json?v=20261209-open-v101')
       .then((r) => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         return r.json();
@@ -1108,6 +1112,18 @@ export const App: React.FC = () => {
               </kbd>
             </button>
 
+            {asOfDate !== todayIso && (
+              <button
+                type="button"
+                onClick={() => setAsOfDate(todayIso)}
+                className="hidden md:inline-flex min-h-[40px] items-center gap-1 px-2 py-1 rounded-lg bg-amber-100/90 hover:bg-amber-200 border border-amber-300 text-amber-950 text-[11px] font-semibold tabular-nums whitespace-nowrap shrink-0 transition"
+                title="当前全局效力查询基准日非今日（点击恢复今日；基准日仅供版本筛选，不代表个案当然适用）"
+              >
+                <span>基准日 {asOfDate}</span>
+                <span aria-hidden="true">×</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => {
@@ -1126,7 +1142,7 @@ export const App: React.FC = () => {
                 setAiTarget({ kind: 'civil', article: currentArticle });
                 setAiDrawerOpen(true);
               }}
-              className="hidden sm:inline-flex min-h-[36px] items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-lg bg-surface-alt hover:bg-accent-soft border border-line hover:border-accent/40 text-ink hover:text-accent text-xs font-semibold whitespace-nowrap shrink-0 transition"
+              className="hidden sm:inline-flex min-h-[40px] items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-lg bg-surface-alt hover:bg-accent-soft border border-line hover:border-accent/40 text-ink hover:text-accent text-xs font-semibold whitespace-nowrap shrink-0 transition"
               title="呼出 AI 实务问答抽屉（默认仅发公开法源，个人笔记不外发）"
             >
               <Sparkles className="w-3.5 h-3.5 text-accent shrink-0" />
@@ -1138,7 +1154,7 @@ export const App: React.FC = () => {
               onClick={() => setSettingsMenuOpen((v) => !v)}
               aria-label="外观主题与更多设置"
               aria-expanded={settingsMenuOpen}
-              className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-lg border border-line bg-surface hover:bg-surface-alt text-muted hover:text-ink transition"
+              className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-lg border border-line bg-surface hover:bg-surface-alt text-muted hover:text-ink transition"
               title="外观主题、离线状态与同步设置"
             >
               <Settings className="w-4 h-4" />
@@ -1338,6 +1354,7 @@ export const App: React.FC = () => {
               articlesByNo={articlesByNo}
               companionItemsById={companionItemsById}
               companionDocsById={companionDocsById}
+              asOfDate={asOfDate}
               allCases={corpus.cases}
               mastery={snapshot.progress[currentArticle.articleNo]?.status || 'unread'}
               notes={currentArticleNotes}
@@ -1378,6 +1395,8 @@ export const App: React.FC = () => {
               docs={corpus.companionDocs}
               selectedDocId={selectedCompanionDocId}
               highlightItemId={highlightCompanionItemId}
+              asOfDate={asOfDate}
+              onChangeAsOfDate={setAsOfDate}
               companionReadIds={snapshot.companionReadIds || {}}
               articlesByNo={articlesByNo}
               returnCivilArticle={
@@ -1525,6 +1544,7 @@ export const App: React.FC = () => {
         onClose={() => setPaletteOpen(false)}
         corpus={corpus}
         notes={snapshot.notes}
+        asOfDate={asOfDate}
         onSelectArticle={(no) => navigateToArticle(no, true)}
         onSelectCompanionItem={(docId, itemId) =>
           handleOpenCompanionDoc(docId, itemId)
@@ -1535,6 +1555,7 @@ export const App: React.FC = () => {
       <AiTutorDrawer
         open={aiDrawerOpen}
         target={aiTarget}
+        asOfDate={asOfDate}
         prefillPrompt={aiPrefillPrompt}
         hub={syncConfig}
         articlesByNo={articlesByNo}
@@ -1544,6 +1565,10 @@ export const App: React.FC = () => {
         onJumpCivilArticle={(no) => {
           setAiDrawerOpen(false);
           navigateToArticle(no, true);
+        }}
+        onOpenCompanionDoc={(docId, itemId) => {
+          setAiDrawerOpen(false);
+          handleOpenCompanionDoc(docId, itemId);
         }}
         onSaveAiToNote={(articleNo, category, title, content) =>
           handleSaveNote(articleNo, category, title, content)
@@ -1555,6 +1580,7 @@ export const App: React.FC = () => {
         open={splitCompanion.open && activeTab === 'read'}
         doc={companionDocsById.get(splitCompanion.docId) || null}
         highlightItemId={splitCompanion.itemId}
+        asOfDate={asOfDate}
         anchorCivilArticle={currentArticle}
         companionReadIds={snapshot.companionReadIds || {}}
         articlesByNo={articlesByNo}

@@ -14,6 +14,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Verify corpus build determinism (no drift)
+        run: python3 scripts/build_corpus.py && git diff --exit-code -- public/data/corpus.json
+
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:

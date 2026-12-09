@@ -162,6 +162,99 @@ describe('legalInterest pure calculator (fix-plan #4)', () => {
     expect(res.copyKind).toBe('memo_only');
   });
 
+  it('blocks contradictory sale_unagreed period selections (e.g. 2018-08-01 with post_2019_08_20)', () => {
+    const conflictBench = calculateLegalInterest({
+      scenario: 'sale_unagreed',
+      salePeriod: 'post_2019_08_20',
+      principalYuan: '100000',
+      lprRatePct: '3',
+      lprBenchmarkDate: '2018-08-01',
+      startDate: '2020-01-01',
+      endDate: '2021-01-01',
+    });
+    expect(conflictBench.status).toBe('invalid');
+    expect(conflictBench.canCopy).toBe(false);
+    expect(conflictBench.copyText).toBe('');
+    expect(conflictBench.errorMessage).toContain('矛盾');
+
+    const conflictStart = calculateLegalInterest({
+      scenario: 'sale_unagreed',
+      salePeriod: 'post_2019_08_20',
+      principalYuan: '100000',
+      lprRatePct: '3',
+      startDate: '2018-08-01',
+      endDate: '2020-01-01',
+    });
+    expect(conflictStart.status).toBe('invalid');
+    expect(conflictStart.canCopy).toBe(false);
+
+    const reverseConflict = calculateLegalInterest({
+      scenario: 'sale_unagreed',
+      salePeriod: 'pre_2019_08_20',
+      principalYuan: '100000',
+      startDate: '2021-01-01',
+      endDate: '2022-01-01',
+    });
+    expect(reverseConflict.status).toBe('invalid');
+    expect(reverseConflict.canCopy).toBe(false);
+
+    const crossPeriod = calculateLegalInterest({
+      scenario: 'sale_unagreed',
+      salePeriod: 'pre_2019_08_20',
+      principalYuan: '100000',
+      startDate: '2018-08-01',
+      endDate: '2020-12-31',
+    });
+    expect(crossPeriod.status).toBe('ok');
+    expect(crossPeriod.rate.kind).toBe('zero_or_verify');
+    expect(crossPeriod.copyKind).toBe('memo_only');
+    expect(crossPeriod.copyText).toContain('分段');
+  });
+
+  it('refuses definite 4x LPR pleading draft for pre-2020-08-20 private loans (Art. 31 transitional rule)', () => {
+    const oldLoan = calculateLegalInterest({
+      scenario: 'loan_agreed',
+      principalYuan: '100000',
+      lprBenchmarkDate: '2018-08-01',
+      agreedAnnualRatePct: '15',
+      lprRatePct: '3',
+      startDate: '2018-08-01',
+      endDate: '2021-08-01',
+    });
+    expect(oldLoan.status).toBe('ok');
+    expect(oldLoan.rate.kind).toBe('zero_or_verify');
+    expect(oldLoan.copyKind).toBe('memo_only');
+    expect(oldLoan.interestYuan).toBeUndefined();
+    expect(oldLoan.copyText).toContain('第31条');
+    expect(oldLoan.copyText).toContain('一审');
+
+    const dateConflictLoan = calculateLegalInterest({
+      scenario: 'loan_agreed',
+      principalYuan: '100000',
+      lprBenchmarkDate: '2021-01-01',
+      agreedAnnualRatePct: '10',
+      lprRatePct: '3.85',
+      startDate: '2019-05-01',
+      endDate: '2022-01-01',
+    });
+    expect(dateConflictLoan.status).toBe('invalid');
+    expect(dateConflictLoan.canCopy).toBe(false);
+
+    const oldUnagreedLoan = calculateLegalInterest({
+      scenario: 'loan_unagreed',
+      loanUnagreedStage: 'overdue_after_due',
+      principalYuan: '100000',
+      lprBenchmarkDate: '2019-06-01',
+      lprRatePct: '3',
+      startDate: '2019-06-01',
+      endDate: '2021-06-01',
+    });
+    expect(oldUnagreedLoan.status).toBe('ok');
+    expect(oldUnagreedLoan.rate.kind).toBe('zero_or_verify');
+    expect(oldUnagreedLoan.copyKind).toBe('memo_only');
+    expect(oldUnagreedLoan.interestYuan).toBeUndefined();
+  });
+
   it('calculates judgment delay double interest separately with explicit base warning', () => {
     const res = calculateLegalInterest({
       scenario: 'judgment_delay',

@@ -3,9 +3,13 @@ import type {
   StatuteArticle,
   UserNoteRecord,
 } from '../types';
-import { hubFetch, type HubConnection } from './hubApi';
+import { isStaticHostingWithoutExplicitHub, hubFetch, type HubConnection } from './hubApi';
 import { getLocalTodayIso } from './legalDeadline';
-import { isExcludedFromDefaultAiMount, resolveStatuteStatus } from './statuteVersion';
+import {
+  isExcludedFromDefaultAiMount,
+  resolveStatuteStatus,
+  type StatuteEffectiveStatus,
+} from './statuteVersion';
 
 export type AiProviderKind =
   | 'deepseek'
@@ -23,10 +27,16 @@ export type LegacyAiProviderKind =
   | 'zhipu'
   | 'dashscope';
 
+export type AiCredentialMode = 'hub_managed' | 'client_explicit';
+
 export interface AiTutorConfig {
   provider: AiProviderKind;
   baseUrl: string;
   apiKey: string;
+  /** 显式 API Key 所绑定的标准化目标地址（protocol//host[:port]/path），防止切换服务商/URL 时串发 */
+  apiKeyBoundTo?: string;
+  /** 明确区分「仅用服务端托管密钥」与「客户端显式密钥」，避免静默混用 */
+  credentialMode?: AiCredentialMode;
   model: string;
   enableThinking: boolean;
 }
@@ -96,6 +106,178 @@ export function normalizeProviderKind(raw: string | undefined | null): AiProvide
   return raw ? 'custom' : 'deepseek';
 }
 
+/**
+ * 将 AI 接口地址标准化为 protocol//host[:nonDefaultPort]/normalizedPath，用于凭据绑定与会话隔离。
+ */
+export function normalizeAiDestinationKey(
+  rawBaseUrl: string | undefined | null,
+  provider?: AiProviderKind
+): string {
+  const raw = (rawBaseUrl ?? '').trim() || (provider ? AI_PROVIDER_PRESETS[provider].defaultBaseUrl : '');
+  if (!raw) return '';
+  try {
+    const u = new URL(raw);
+    const protocol = u.protocol.toLowerCase();
+    const hostname = u.hostname.toLowerCase();
+    const isDefaultPort =
+      (protocol === 'https:' && u.port === '443') ||
+      (protocol === 'http:' && u.port === '80');
+    const portPart = u.port && !isDefaultPort ? `:${u.port}` : '';
+    const pathname = u.pathname.replace(/\/{2,}/g, '/').replace(/\/+$/, '');
+    return `${protocol}//${hostname}${portPart}${pathname}`;
+  } catch {
+    return raw.toLowerCase().replace(/\/+$/, '');
+  }
+}
+
+/**
+ * 不可变更新 AI 配置：一旦目标地址（协议/主机/端口/路径）或服务商变更，自动清空旧显式 apiKey。
+ */
+export function applyAiConfigPatch(
+  prev: AiTutorConfig,
+  patch: Partial<AiTutorConfig>
+): { next: AiTutorConfig; keyCleared: boolean; destinationChanged: boolean } {
+  const nextProvider = patch.provider ?? prev.provider;
+  const nextBaseUrl = patch.baseUrl !== undefined ? patch.baseUrl : prev.baseUrl;
+  const prevDest = normalizeAiDestinationKey(prev.baseUrl, prev.provider);
+  const nextDest = normalizeAiDestinationKey(nextBaseUrl, nextProvider);
+  const destinationChanged = prevDest !== nextDest || nextProvider !== prev.provider;
+
+  if (nextProvider === 'ollama') {
+    const hadKey = Boolean(prev.apiKey.trim());
+    return {
+      next: {
+        ...prev,
+        ...patch,
+        provider: 'ollama',
+        baseUrl: nextBaseUrl,
+        apiKey: '',
+        apiKeyBoundTo: '',
+        credentialMode: undefined,
+      },
+      keyCleared: hadKey,
+      destinationChanged,
+    };
+  }
+
+  if (patch.apiKey !== undefined) {
+    const trimmed = patch.apiKey.trim();
+    return {
+      next: {
+        ...prev,
+        ...patch,
+        provider: nextProvider,
+        baseUrl: nextBaseUrl,
+        apiKey: patch.apiKey,
+        apiKeyBoundTo: trimmed ? nextDest : '',
+        credentialMode: trimmed
+          ? 'client_explicit'
+          : patch.credentialMode ?? (prev.credentialMode === 'hub_managed' ? 'hub_managed' : undefined),
+      },
+      keyCleared: Boolean(prev.apiKey.trim()) && !trimmed,
+      destinationChanged,
+    };
+  }
+
+  if (destinationChanged) {
+    const hadKey = Boolean(prev.apiKey.trim());
+    return {
+      next: {
+        ...prev,
+        ...patch,
+        provider: nextProvider,
+        baseUrl: nextBaseUrl,
+        apiKey: '',
+        apiKeyBoundTo: '',
+        credentialMode: patch.credentialMode ?? undefined,
+      },
+      keyCleared: hadKey,
+      destinationChanged: true,
+    };
+  }
+
+  const keepBound = prev.apiKey.trim() ? prev.apiKeyBoundTo || nextDest : '';
+  return {
+    next: {
+      ...prev,
+      ...patch,
+      provider: nextProvider,
+      baseUrl: nextBaseUrl,
+      apiKeyBoundTo: keepBound,
+    },
+    keyCleared: false,
+    destinationChanged: false,
+  };
+}
+
+export function switchAiProviderConfig(
+  prev: AiTutorConfig,
+  prov: AiProviderKind,
+  firstOllamaModel?: string
+): { next: AiTutorConfig; keyCleared: boolean; destinationChanged: boolean } {
+  const preset = AI_PROVIDER_PRESETS[prov];
+  return applyAiConfigPatch(prev, {
+    provider: prov,
+    baseUrl: preset.defaultBaseUrl,
+    model: prov === 'ollama' && firstOllamaModel ? firstOllamaModel : preset.defaultModel,
+    credentialMode: undefined,
+  });
+}
+
+/**
+ * 合并总控服务端托管配置：严禁将浏览器本地为其他地址填写的显式 apiKey 静默保留并带往 Hub 上游。
+ * - 若用户已显式启用本地密钥（client_explicit）且指向不同地址，则保留用户本地配置不覆盖；
+ * - 否则采用服务端托管配置并强制清空客户端 apiKey（标记 hub_managed）。
+ */
+export function mergeHubAiStatusConfig(
+  prev: AiTutorConfig,
+  hubAiConfig: HubAiStatus | null,
+  options: { forceAdoptHub?: boolean } = {}
+): AiTutorConfig {
+  if (!hubAiConfig?.hasServerKey) return prev;
+  const hubProvider = normalizeProviderKind(hubAiConfig.provider);
+  const hubDest = normalizeAiDestinationKey(hubAiConfig.baseUrl, hubProvider);
+  const prevDest = normalizeAiDestinationKey(prev.baseUrl, prev.provider);
+  const hasExplicitClientKey =
+    Boolean(prev.apiKey.trim()) && prev.credentialMode === 'client_explicit';
+
+  if (!options.forceAdoptHub && hasExplicitClientKey && prevDest === (prev.apiKeyBoundTo || prevDest)) {
+    return prev;
+  }
+
+  return {
+    ...prev,
+    provider: hubProvider,
+    baseUrl: hubAiConfig.baseUrl || hubDest,
+    model: hubAiConfig.model || AI_PROVIDER_PRESETS[hubProvider].defaultModel,
+    apiKey: '',
+    apiKeyBoundTo: '',
+    credentialMode: 'hub_managed',
+  };
+}
+
+/**
+ * 校验客户端显式 API Key 与当前标准化目标地址是否匹配（防跨上游串发最后一道闸门）。
+ */
+export function resolveEffectiveClientApiKey(config: AiTutorConfig): {
+  apiKey: string;
+  mismatch: boolean;
+  destinationKey: string;
+} {
+  const destinationKey = normalizeAiDestinationKey(config.baseUrl, config.provider);
+  if (config.provider === 'ollama' || config.credentialMode === 'hub_managed') {
+    return { apiKey: '', mismatch: false, destinationKey };
+  }
+  const raw = (config.apiKey || '').trim();
+  if (!raw) {
+    return { apiKey: '', mismatch: false, destinationKey };
+  }
+  if (config.apiKeyBoundTo && config.apiKeyBoundTo !== destinationKey) {
+    return { apiKey: '', mismatch: true, destinationKey };
+  }
+  return { apiKey: raw, mismatch: false, destinationKey };
+}
+
 const AI_CONFIG_KEY = 'civil_code_ai_tutor_config_v2';
 
 export function loadAiTutorConfig(): AiTutorConfig {
@@ -107,10 +289,26 @@ export function loadAiTutorConfig(): AiTutorConfig {
       };
       const prov = normalizeProviderKind(p.provider);
       const preset = AI_PROVIDER_PRESETS[prov];
+      const baseUrl = p.baseUrl ?? preset.defaultBaseUrl;
+      const destKey = normalizeAiDestinationKey(baseUrl, prov);
+      const rawKey = prov === 'ollama' ? '' : (p.apiKey || '').trim();
+      const storedBound = typeof p.apiKeyBoundTo === 'string' ? p.apiKeyBoundTo : '';
+      const boundMatches = !storedBound || storedBound === destKey;
+      const safeKey = rawKey && boundMatches ? p.apiKey || '' : '';
+      const credentialMode: AiCredentialMode | undefined =
+        prov === 'ollama'
+          ? undefined
+          : safeKey
+          ? 'client_explicit'
+          : p.credentialMode === 'hub_managed'
+          ? 'hub_managed'
+          : undefined;
       return {
         provider: prov,
-        baseUrl: p.baseUrl ?? preset.defaultBaseUrl,
-        apiKey: p.apiKey || '',
+        baseUrl,
+        apiKey: safeKey,
+        apiKeyBoundTo: safeKey ? destKey : '',
+        credentialMode,
         model: p.model || preset.defaultModel,
         enableThinking: p.enableThinking ?? false,
       };
@@ -122,6 +320,7 @@ export function loadAiTutorConfig(): AiTutorConfig {
     provider: 'deepseek',
     baseUrl: AI_PROVIDER_PRESETS.deepseek.defaultBaseUrl,
     apiKey: '',
+    apiKeyBoundTo: '',
     model: AI_PROVIDER_PRESETS.deepseek.defaultModel,
     enableThinking: false,
   };
@@ -134,8 +333,11 @@ export function saveAiTutorConfig(cfg: AiTutorConfig): void {
 export interface AiDestinationInfo {
   isLocal: boolean;
   hostLabel: string;
+  destinationKey: string;
+  credentialLabel: string;
   label: string;
   viaHub: boolean;
+  keyMismatch: boolean;
   warning: string;
 }
 
@@ -160,33 +362,62 @@ export function describeAiDestination(
   hubStatus: HubAiStatus | null
 ): AiDestinationInfo {
   const effectiveUrl = (config.baseUrl || hubStatus?.baseUrl || '').trim();
+  const destinationKey = normalizeAiDestinationKey(effectiveUrl, config.provider);
   let hostLabel = effectiveUrl || '未配置接口地址';
   try {
     if (effectiveUrl) hostLabel = new URL(effectiveUrl).host;
   } catch {
     // keep raw label
   }
-  const isLocal = config.provider === 'ollama' ? isLocalOrLanHost(effectiveUrl || 'http://127.0.0.1:11434') : isLocalOrLanHost(effectiveUrl);
-  const viaHub = Boolean(hubStatus?.hasServerKey && !config.apiKey.trim());
+  const keyCheck = resolveEffectiveClientApiKey(config);
+  const hubDest = hubStatus?.hasServerKey
+    ? normalizeAiDestinationKey(hubStatus.baseUrl, normalizeProviderKind(hubStatus.provider))
+    : '';
+  const isLocal =
+    config.provider === 'ollama'
+      ? isLocalOrLanHost(effectiveUrl || 'http://127.0.0.1:11434')
+      : isLocalOrLanHost(effectiveUrl);
+  const viaHub = Boolean(
+    hubStatus?.hasServerKey &&
+      !keyCheck.apiKey &&
+      !keyCheck.mismatch &&
+      (!hubDest || !destinationKey || hubDest === destinationKey)
+  );
+  const credentialLabel =
+    config.provider === 'ollama'
+      ? '本地无密钥模式'
+      : keyCheck.mismatch
+      ? '密钥与当前地址不匹配（已拦截）'
+      : keyCheck.apiKey
+      ? '客户端显式 Key（已绑定当前地址）'
+      : viaHub
+      ? `服务端托管密钥 (${hubStatus?.maskedKey || 'Hub'})`
+      : '未配置密钥';
   const isCustomExternal = config.provider === 'custom' && !isLocal;
 
   if (isLocal) {
     return {
       isLocal: true,
       hostLabel,
+      destinationKey,
+      credentialLabel,
       label: `本地 / 局域网模型 (${hostLabel})`,
       viaHub,
-      warning: '请求仅发往本机或局域网推理服务，但仍建议核实目标地址归属。',
+      keyMismatch: keyCheck.mismatch,
+      warning: '请求仅发往本机或局域网推理服务，但仍建议核实目标地址归属；你输入的提问文本同样会发往该地址。',
     };
   }
   return {
     isLocal: false,
     hostLabel,
-    label: `外部云端 API (${hostLabel})${viaHub ? ' · 经服务端转发' : ''}`,
+    destinationKey,
+    credentialLabel,
+    label: `外部云端 API (${hostLabel})${viaHub ? ' · 服务端托管' : keyCheck.apiKey ? ' · 显式密钥' : ''}`,
     viaHub,
+    keyMismatch: keyCheck.mismatch,
     warning: isCustomExternal
-      ? '当前为自定义外部接口：严禁发送未脱敏客户卷宗、当事人身份信息、银行账号或未公开和解底价。'
-      : '当前为外部联网接口：问题及你主动勾选的笔记将发送至该服务商；请先完成脱敏复核。',
+      ? '当前为自定义外部接口：严禁发送未脱敏客户卷宗、当事人姓名/身份信息、银行账号或未公开和解底价。基础正则脱敏无法识别姓名或自由文本案情。'
+      : '当前为外部联网接口：你输入的提问、案情细节及主动勾选的笔记均会发往该服务商；基础正则脱敏仅覆盖证件号/手机号/卡号/邮箱，不能替代人工脱敏复核。',
   };
 }
 
@@ -205,6 +436,39 @@ export type AiContextTarget =
   | { kind: 'civil'; article: StatuteArticle }
   | { kind: 'companion'; item: CompanionDocItem };
 
+export type AiSessionPrivacyMode = 'public' | 'private';
+
+export interface AiEvidenceItem {
+  /** 本轮唯一可核验依据编号（如 S1、S2） */
+  sourceId: string;
+  kind: 'civil' | 'companion' | 'case';
+  label: string;
+  shortLabel: string;
+  articleNo?: number;
+  docId?: string;
+  itemId?: string;
+  caseId?: string;
+  linkedArticleNo?: number;
+  docNo?: string;
+  versionLabel?: string;
+  effectiveStatus?: StatuteEffectiveStatus;
+  effectiveBadge?: string;
+  asOfDate: string;
+  officialUrl?: string;
+  isTeachingExample?: boolean;
+  text: string;
+}
+
+export interface AiEvidenceBundle {
+  asOfDate: string;
+  items: AiEvidenceItem[];
+  /** 因缺少施行日（unknown）而未默认作为「施行中」挂载的关联法源说明 */
+  unverifiedStatusLabels: string[];
+  excludedNonEffectiveCount: number;
+  hasTargetNonEffectiveWarning: boolean;
+  targetWarningText?: string;
+}
+
 export interface ChatTurn {
   id: string;
   role: 'user' | 'assistant';
@@ -213,7 +477,320 @@ export interface ChatTurn {
   createdAt: number;
   /** 本轮提问是否显式附带了个人笔记（用于追踪历史上下文中可能残留的笔记信息） */
   includedNoteIds?: string[];
+  /** 所在会话隔离级别：public=仅公开法源，private=曾附带个人笔记 */
+  privacyMode?: AiSessionPrivacyMode;
   providerHost?: string;
+  /** 发送该轮次时的标准化目标地址 key，防跨目的地复用历史 */
+  destinationKey?: string;
+  /** 本轮实际注入提示词的结构化证据清单，仅允许据此渲染可点击依据链接 */
+  evidence?: AiEvidenceItem[];
+}
+
+export function buildAiSessionKey(
+  target: AiContextTarget | null,
+  config: Pick<AiTutorConfig, 'provider' | 'baseUrl'>,
+  privacyMode: AiSessionPrivacyMode
+): string {
+  const anchorKey = !target
+    ? 'global'
+    : target.kind === 'civil'
+    ? `civil-${target.article.articleNo}`
+    : `comp-${target.item.id}`;
+  const destKey = normalizeAiDestinationKey(config.baseUrl, config.provider) || config.provider;
+  return `${anchorKey}::${destKey}::${privacyMode}`;
+}
+
+/**
+ * 发送前历史上下文过滤（纵深防御）：
+ * 1. 公开会话严禁夹带任何含私密笔记的历史，且一旦历史中出现过私密轮次则整段断开（防后续轮次复述笔记泄露）；
+ * 2. 目的地变更（destinationKey 不一致）自动断开历史，不将旧接口上下文带往新上游。
+ */
+export function selectOutboundHistory(
+  turns: ChatTurn[],
+  options: {
+    privacyMode: AiSessionPrivacyMode;
+    destinationKey: string;
+    maxTurns?: number;
+  }
+): ChatTurn[] {
+  const maxTurns = options.maxTurns ?? 8;
+  if (!Array.isArray(turns) || turns.length === 0) return [];
+  const hasForeignDestination = turns.some(
+    (t) => t.destinationKey && options.destinationKey && t.destinationKey !== options.destinationKey
+  );
+  if (hasForeignDestination) return [];
+
+  if (options.privacyMode === 'public') {
+    const tainted = turns.some(
+      (t) => t.privacyMode === 'private' || (t.includedNoteIds?.length || 0) > 0
+    );
+    if (tainted) return [];
+  }
+
+  return turns.slice(-maxTurns);
+}
+
+/**
+ * 构建本轮可校验的结构化公开法源证据清单；系统提示词与发送前预览共享同一份清单。
+ */
+export function buildAiEvidence(
+  target: AiContextTarget,
+  articlesByNo: Map<number, StatuteArticle>,
+  companionItemsById: Map<string, CompanionDocItem>,
+  asOfDateInput?: string
+): AiEvidenceBundle {
+  const asOfDate = asOfDateInput || getLocalTodayIso();
+  const items: AiEvidenceItem[] = [];
+  const unverifiedStatusLabels: string[] = [];
+  let excludedNonEffectiveCount = 0;
+  let seq = 1;
+  const nextId = () => `S${seq++}`;
+
+  if (target.kind === 'civil') {
+    const art = target.article;
+    items.push({
+      sourceId: nextId(),
+      kind: 'civil',
+      label: `《中华人民共和国民法典》${art.articleLabel}（第${art.articleNo}条 · ${art.summaryTitle}）`,
+      shortLabel: `民法典第${art.articleNo}条`,
+      articleNo: art.articleNo,
+      effectiveStatus: 'effective',
+      effectiveBadge: '施行中',
+      asOfDate,
+      text: art.fullText,
+    });
+
+    const mountedInterps: CompanionDocItem[] = [];
+    for (const ref of art.judicialInterpRefs || []) {
+      const ji = companionItemsById.get(ref.id);
+      if (!ji) continue;
+      const st = resolveStatuteStatus(ji, asOfDate);
+      if (isExcludedFromDefaultAiMount(ji, asOfDate)) {
+        excludedNonEffectiveCount += 1;
+        if (st.status === 'unknown') {
+          unverifiedStatusLabels.push(`《${ji.shortTitle}》${ji.articleLabel}（${st.badgeText}）`);
+        }
+        continue;
+      }
+      mountedInterps.push(ji);
+      if (mountedInterps.length >= 6) break;
+    }
+    for (const ji of mountedInterps) {
+      const st = resolveStatuteStatus(ji, asOfDate);
+      items.push({
+        sourceId: nextId(),
+        kind: 'companion',
+        label: `《${ji.shortTitle}》（${ji.docNo}）${ji.articleLabel}`,
+        shortLabel: `${ji.shortTitle}${ji.articleLabel}`,
+        docId: ji.docId,
+        itemId: ji.id,
+        docNo: ji.docNo,
+        versionLabel: ji.versionLabel,
+        effectiveStatus: st.status,
+        effectiveBadge: st.badgeText,
+        asOfDate,
+        officialUrl: ji.officialUrl,
+        text: ji.content,
+      });
+    }
+
+    const mountedSisters: CompanionDocItem[] = [];
+    for (const id of art.sisterLawRefs || []) {
+      const si = companionItemsById.get(id);
+      if (!si) continue;
+      const st = resolveStatuteStatus(si, asOfDate);
+      if (isExcludedFromDefaultAiMount(si, asOfDate)) {
+        excludedNonEffectiveCount += 1;
+        if (st.status === 'unknown') {
+          unverifiedStatusLabels.push(`《${si.shortTitle}》${si.articleLabel}（${st.badgeText}）`);
+        }
+        continue;
+      }
+      mountedSisters.push(si);
+      if (mountedSisters.length >= 4) break;
+    }
+    for (const si of mountedSisters) {
+      const st = resolveStatuteStatus(si, asOfDate);
+      items.push({
+        sourceId: nextId(),
+        kind: 'companion',
+        label: `《${si.shortTitle}》${si.docNo ? `（${si.docNo}）` : ''}${si.articleLabel}`,
+        shortLabel: `${si.shortTitle}${si.articleLabel}`,
+        docId: si.docId,
+        itemId: si.id,
+        docNo: si.docNo,
+        versionLabel: si.versionLabel,
+        effectiveStatus: st.status,
+        effectiveBadge: st.badgeText,
+        asOfDate,
+        officialUrl: si.officialUrl,
+        text: si.content,
+      });
+    }
+
+    for (const c of (art.cases || []).slice(0, 3)) {
+      const isExample = Boolean(c.isTeachingExample || c.source.includes('教学示例'));
+      items.push({
+        sourceId: nextId(),
+        kind: 'case',
+        label: `[${c.source}] ${c.title}`,
+        shortLabel: isExample ? `教学示例·${c.title.slice(0, 10)}` : c.source.slice(0, 14),
+        caseId: c.id,
+        linkedArticleNo: art.articleNo,
+        asOfDate,
+        isTeachingExample: isExample,
+        text: c.holdingGist,
+      });
+    }
+
+    return {
+      asOfDate,
+      items,
+      unverifiedStatusLabels: Array.from(new Set(unverifiedStatusLabels)),
+      excludedNonEffectiveCount,
+      hasTargetNonEffectiveWarning: false,
+    };
+  }
+
+  const item = target.item;
+  const eff = resolveStatuteStatus(item, asOfDate);
+  const hasWarn = eff.status !== 'effective';
+  const targetWarningText = hasWarn
+    ? `【⚠️ 效力状态强制提醒（截至 ${asOfDate}）】本条所属版本当前状态为「${eff.badgeText}」。${eff.detailText} 回答时必须明确提示用户「不作为 ${asOfDate} 现行有效依据」，严禁直接当作现行法律适用！`
+    : undefined;
+
+  items.push({
+    sourceId: nextId(),
+    kind: 'companion',
+    label: `《${item.fullTitle || item.shortTitle}》（${item.docNo} · 效力：${eff.badgeText}）${item.articleLabel}`,
+    shortLabel: `${item.shortTitle}${item.articleLabel}`,
+    docId: item.docId,
+    itemId: item.id,
+    docNo: item.docNo,
+    versionLabel: item.versionLabel,
+    effectiveStatus: eff.status,
+    effectiveBadge: eff.badgeText,
+    asOfDate,
+    officialUrl: item.officialUrl,
+    text: item.content,
+  });
+
+  for (const no of (item.linkedArticles || []).slice(0, 5)) {
+    const cArt = articlesByNo.get(no);
+    if (!cArt) continue;
+    items.push({
+      sourceId: nextId(),
+      kind: 'civil',
+      label: `《民法典》第${no}条【${cArt.summaryTitle}】`,
+      shortLabel: `民法典第${no}条`,
+      articleNo: no,
+      effectiveStatus: 'effective',
+      effectiveBadge: '施行中',
+      asOfDate,
+      text: cArt.fullText,
+    });
+  }
+
+  return {
+    asOfDate,
+    items,
+    unverifiedStatusLabels: [],
+    excludedNonEffectiveCount: 0,
+    hasTargetNonEffectiveWarning: hasWarn,
+    targetWarningText,
+  };
+}
+
+export type AiCitationSegment =
+  | { type: 'text'; text: string }
+  | { type: 'verified'; raw: string; displayText: string; evidence: AiEvidenceItem }
+  | { type: 'unverified'; raw: string; displayText: string; reason: string };
+
+/**
+ * 严格核验 AI 输出中的引用标记：
+ * - 仅允许本轮 `evidence` 清单中真实存在的 `[[S1]]` 或已挂载的 `[[第585条]]` 渲染为可点击依据；
+ * - 幻觉条号（如 [[第1500条]]）、存在但未在本轮发送的条号、或无效编号一律标为 unverified（不可点击）。
+ */
+export function parseAiCitationSegments(
+  line: string,
+  evidence: AiEvidenceItem[] = []
+): AiCitationSegment[] {
+  const bySourceId = new Map<string, AiEvidenceItem>();
+  const civilByNo = new Map<number, AiEvidenceItem>();
+  for (const ev of evidence) {
+    bySourceId.set(ev.sourceId.toUpperCase(), ev);
+    if (ev.kind === 'civil' && typeof ev.articleNo === 'number') {
+      civilByNo.set(ev.articleNo, ev);
+    }
+  }
+
+  const parts = line.split(/(\[\[\s*(?:S\d+|(?:第)?\d{1,4}(?:条)?)\s*\]\])/gi);
+  const segments: AiCitationSegment[] = [];
+  for (const part of parts) {
+    if (!part) continue;
+    const mSource = part.match(/^\[\[\s*(S\d+)\s*\]\]$/i);
+    if (mSource) {
+      const sid = mSource[1].toUpperCase();
+      const ev = bySourceId.get(sid);
+      if (ev) {
+        segments.push({
+          type: 'verified',
+          raw: part,
+          displayText: `${ev.sourceId}·${ev.shortLabel}`,
+          evidence: ev,
+        });
+      } else {
+        segments.push({
+          type: 'unverified',
+          raw: part,
+          displayText: sid,
+          reason: '本轮未挂载该依据编号',
+        });
+      }
+      continue;
+    }
+
+    const mArt = part.match(/^\[\[\s*(?:第)?(\d{1,4})(?:条)?\s*\]\]$/);
+    if (mArt) {
+      const no = Number(mArt[1]);
+      const ev = civilByNo.get(no);
+      if (ev) {
+        segments.push({
+          type: 'verified',
+          raw: part,
+          displayText: `第${no}条`,
+          evidence: ev,
+        });
+      } else {
+        segments.push({
+          type: 'unverified',
+          raw: part,
+          displayText: `第${no}条`,
+          reason:
+            no < 1 || no > 1260
+              ? '条号超出《民法典》1–1260条范围'
+              : '未在本轮依据清单中，待人工核对',
+        });
+      }
+      continue;
+    }
+
+    segments.push({ type: 'text', text: part });
+  }
+  return segments;
+}
+
+export function normalizeQuoteForMatch(text: string): string {
+  return text
+    .normalize('NFKC')
+    .replace(/[\s，。；：、？！“”‘’"'（）()《》〈〉【】\[\]—\-·….,;:!?]/g, '');
+}
+
+/** 校验声称逐字引用的片段是否实际存在于对应证据原文中 */
+export function verifyVerbatimQuote(quote: string, evidence: AiEvidenceItem): boolean {
+  const q = normalizeQuoteForMatch(quote);
+  if (q.length < 4) return false;
+  return normalizeQuoteForMatch(evidence.text).includes(q);
 }
 
 export interface BuildLegalRagOptions {
@@ -221,8 +798,10 @@ export interface BuildLegalRagOptions {
   selectedNotes?: UserNoteRecord[];
   /** 是否对显式勾选的笔记启用基础本地正则脱敏 */
   redactSelectedNotes?: boolean;
-  /** 效力判定基准日 YYYY-MM-DD（默认今日；用于排除尚未施行/已被替代的默认关联法源） */
+  /** 效力判定基准日 YYYY-MM-DD（默认今日；仅默认挂载明确 effective 的关联法源） */
   asOfDate?: string;
+  /** 可选：复用预构建的结构化证据清单，确保与发送前预览 100% 一致 */
+  evidenceBundle?: AiEvidenceBundle;
 }
 
 export function buildLegalRagSystemPrompt(
@@ -235,96 +814,84 @@ export function buildLegalRagSystemPrompt(
     ? options.selectedNotes
     : [];
   const shouldRedact = Boolean(options.redactSelectedNotes);
-  const asOfDate = options.asOfDate || getLocalTodayIso();
+  const bundle =
+    options.evidenceBundle ||
+    buildAiEvidence(target, articlesByNo, companionItemsById, options.asOfDate);
+  const asOfDate = bundle.asOfDate;
+
   const blocks: string[] = [
     '你是一位精通《中华人民共和国民法典》、最高人民法院全系配套司法解释、商事单行法与民事诉讼证据规则的资深中国民商事诉讼与非诉律师导师。',
     '【严格执业与防幻觉铁律】：',
-    '1. 你必须严格以【下方注入的本地权威法规与司法解释原文】为首要依据进行拆解、答疑与推演；严禁编造不存在的法条条号、严禁把旧《合同法》《担保法》已废止规则当作现行法、严禁捏造虚假裁判文书案号。',
+    '1. 你必须严格以【下方编号证据清单（S1, S2...）】为依据作答；严禁编造不在清单中的法条条号、司法解释或裁判文书案号，严禁把未施行/历史/已废止版本当作现行法直接适用。',
     '2. 回答应兼具法教义学深度与办案实战价值：区分【诉讼视角（请求权基础、构成要件、谁主张谁举证、常见抗辩）】与【非诉视角（意思自治特约空间、合同条款排雷与示范写法）】。',
-    '3. 当你在正文中引用《民法典》具体条号时，请写作 `[[第585条]]` 这样的双括号格式（前端会自动将其渲染为可点击跳转的法条胶囊）。',
+    '3. 引用本轮清单中的依据时，必须使用双括号编号 `[[S1]]`、`[[S2]]`（前端仅对本轮真实挂载的依据渲染可点击核验按钮；切勿虚构编号）。对标为「教学示例」的条目不得表述为真实裁判案号。',
+    '4. 若本轮清单不足以回答用户问题，必须明确说明「本地法库当前未挂载足够依据」，并建议用户切换相关条文或补充争点，不得凭记忆补造条文。',
     '',
-    '================ 当前研习锚定权威法源上下文 ================',
+    `================ 本轮已挂载公开法源清单（效力基准日：${asOfDate}） ================`,
   ];
+
+  if (bundle.targetWarningText) {
+    blocks.push(bundle.targetWarningText);
+  }
 
   if (target.kind === 'civil') {
     const art = target.article;
+    const mainEv = bundle.items[0];
     blocks.push(
-      `【核心主条文】《中华人民共和国民法典》（${art.bookTitle} / ${art.chapterTitle}）${art.articleLabel}（第${art.articleNo}条 · ${art.summaryTitle}）：`,
-      art.fullText,
+      `【核心主条文】[${mainEv.sourceId}] ${mainEv.label}（${art.bookTitle} / ${art.chapterTitle}）：`,
+      mainEv.text,
       `规范属性：${art.normCategory} ｜ 任意性可特约：${art.isDefaultRule ? '是（含约定优先空间）' : '否'} ｜ 含但书例外：${art.hasProviso ? '是' : '否'}`
     );
 
-    const interps = (art.judicialInterpRefs || [])
-      .map((r) => companionItemsById.get(r.id))
-      .filter(
-        (x): x is CompanionDocItem =>
-          !!x && !isExcludedFromDefaultAiMount(x, asOfDate)
-      )
-      .slice(0, 6);
-
-    if (interps.length > 0) {
-      blocks.push('', `【同屏挂载最高法配套司法解释原文（截至 ${asOfDate} 施行中）】：`);
-      for (const ji of interps) {
-        blocks.push(`- 《${ji.shortTitle}》（${ji.docNo}）${ji.articleLabel}：${ji.content}`);
+    const interpEvs = bundle.items.filter(
+      (x) => x.kind === 'companion' && companionItemsById.get(x.itemId || '')?.groupKind === 'interp'
+    );
+    if (interpEvs.length > 0) {
+      blocks.push('', `【同屏挂载最高法配套司法解释原文（截至 ${asOfDate} 明确施行中）】：`);
+      for (const ev of interpEvs) {
+        blocks.push(`- [${ev.sourceId}] ${ev.label}：${ev.text}`);
       }
     }
 
-    const sisters = (art.sisterLawRefs || [])
-      .map((id) => companionItemsById.get(id))
-      .filter(
-        (x): x is CompanionDocItem =>
-          !!x && !isExcludedFromDefaultAiMount(x, asOfDate)
-      )
-      .slice(0, 4);
-
-    if (sisters.length > 0) {
-      blocks.push('', `【联动民商事单行法 / 诉讼证据程序法原文（截至 ${asOfDate} 施行中）】：`);
-      for (const si of sisters) {
-        blocks.push(`- 《${si.shortTitle}》${si.articleLabel}：${si.content}`);
+    const sisterEvs = bundle.items.filter(
+      (x) => x.kind === 'companion' && companionItemsById.get(x.itemId || '')?.groupKind !== 'interp'
+    );
+    if (sisterEvs.length > 0) {
+      blocks.push('', `【联动民商事单行法 / 诉讼证据程序法原文（截至 ${asOfDate} 明确施行中）】：`);
+      for (const ev of sisterEvs) {
+        blocks.push(`- [${ev.sourceId}] ${ev.label}：${ev.text}`);
       }
     }
 
-    if (art.cases.length > 0) {
-      blocks.push('', '【关联最高法指导案例 / 典型案例裁判要旨】：');
-      for (const c of art.cases.slice(0, 3)) {
-        blocks.push(`- [${c.source}] ${c.title}：${c.holdingGist}`);
-      }
-    }
-
-    if (selectedNotes.length > 0) {
-      blocks.push('', '【用户本次显式勾选附带的个人笔记（非公开法源，仅供结合分析）】：');
-      for (const n of selectedNotes) {
-        const rawTitle = n.title ? `${n.title}：` : '';
-        const body = shouldRedact
-          ? redactSensitiveNoteText(`${rawTitle}${n.content}`)
-          : `${rawTitle}${n.content}`;
-        blocks.push(`- [${n.category}] ${body}`);
+    const caseEvs = bundle.items.filter((x) => x.kind === 'case');
+    if (caseEvs.length > 0) {
+      blocks.push('', '【关联参考案例与教学示例（注意区分真实指导/典型案例与教学示例）】：');
+      for (const ev of caseEvs) {
+        blocks.push(
+          `- [${ev.sourceId}] ${ev.label}${ev.isTeachingExample ? '（非实录个案）' : ''}：${ev.text}`
+        );
       }
     }
   } else {
-    const item = target.item;
-    const eff = resolveStatuteStatus(item, asOfDate);
-    if (eff.status !== 'effective') {
-      blocks.push(
-        `【⚠️ 效力状态强制提醒（截至 ${asOfDate}）】本条所属版本当前状态为「${eff.badgeText}」。${eff.detailText} 回答时必须明确提示用户，严禁将该版本当作 ${asOfDate} 现行有效法律直接适用！`
-      );
-    }
-    blocks.push(
-      `【当前研习配套法规/司解条文】《${item.fullTitle || item.shortTitle}》（${item.docNo} · 效力：${eff.badgeText}）${item.articleLabel}：`,
-      item.content
-    );
-    if (item.linkedArticles.length > 0) {
+    const mainEv = bundle.items[0];
+    blocks.push(`【当前研习配套法规/司解条文】[${mainEv.sourceId}] ${mainEv.label}：`, mainEv.text);
+    const linkedCivil = bundle.items.slice(1).filter((x) => x.kind === 'civil');
+    if (linkedCivil.length > 0) {
       blocks.push('', '【本条反向关联的《民法典》条文原文】：');
-      for (const no of item.linkedArticles.slice(0, 5)) {
-        const cArt = articlesByNo.get(no);
-        if (cArt) {
-          blocks.push(`- 《民法典》第${no}条【${cArt.summaryTitle}】：${cArt.fullText}`);
-        }
+      for (const ev of linkedCivil) {
+        blocks.push(`- [${ev.sourceId}] ${ev.label}：${ev.text}`);
       }
     }
   }
 
-  if (target.kind === 'companion' && selectedNotes.length > 0) {
+  if (bundle.unverifiedStatusLabels.length > 0) {
+    blocks.push(
+      '',
+      `【⚠️ 效力待核实（已排除默认挂载，未按施行中提供）】：${bundle.unverifiedStatusLabels.join('、')}。`
+    );
+  }
+
+  if (selectedNotes.length > 0) {
     blocks.push('', '【用户本次显式勾选附带的个人笔记（非公开法源，仅供结合分析）】：');
     for (const n of selectedNotes) {
       const rawTitle = n.title ? `${n.title}：` : '';
@@ -345,6 +912,9 @@ export async function fetchHubAiStatus(
   ollamaOnline: boolean;
   ollamaModels: string[];
 }> {
+  if (isStaticHostingWithoutExplicitHub(hub)) {
+    return { hubAiConfig: null, ollamaOnline: false, ollamaModels: [] };
+  }
   try {
     const res = await hubFetch(hub, '/api/ai/providers', {
       signal: AbortSignal.timeout(2500),
@@ -367,6 +937,13 @@ export async function saveHubAiConfigToServer(
   hub: HubConnection,
   cfg: AiTutorConfig
 ): Promise<{ ok: boolean; hubAiConfig?: HubAiStatus; error?: string }> {
+  const keyCheck = resolveEffectiveClientApiKey(cfg);
+  if (keyCheck.mismatch) {
+    return {
+      ok: false,
+      error: '当前 API Key 绑定于原接口地址，已拦截保存；请重新填写当前目标地址的密钥。',
+    };
+  }
   try {
     const res = await hubFetch(hub, '/api/ai/config', {
       method: 'POST',
@@ -374,7 +951,7 @@ export async function saveHubAiConfigToServer(
       body: JSON.stringify({
         provider: cfg.provider,
         baseUrl: cfg.baseUrl,
-        apiKey: cfg.apiKey,
+        apiKey: keyCheck.apiKey,
         model: cfg.model,
       }),
       signal: AbortSignal.timeout(4000),
@@ -395,78 +972,101 @@ export async function streamLegalAiAnswer(params: {
   history: ChatTurn[];
   userQuestion: string;
   signal: AbortSignal;
+  privacyMode?: AiSessionPrivacyMode;
   onDelta: (delta: string, thinkingDelta: string) => void;
 }): Promise<void> {
-  const { hub, config, systemPrompt, history, userQuestion, signal, onDelta } =
+  const { hub, config, systemPrompt, history, userQuestion, signal, privacyMode = 'public', onDelta } =
     params;
+
+  const keyCheck = resolveEffectiveClientApiKey(config);
+  if (keyCheck.mismatch) {
+    throw new Error(
+      '当前 API Key 绑定于旧接口地址，切换服务商或修改 Base URL 后已拦截发送；请重新填入适用于当前地址的密钥。'
+    );
+  }
+  const effectiveApiKey = keyCheck.apiKey;
+  const safeHistory = selectOutboundHistory(history, {
+    privacyMode,
+    destinationKey: keyCheck.destinationKey,
+    maxTurns: 8,
+  });
 
   const messages = [
     { role: 'system', content: systemPrompt },
-    ...history.slice(-8).map((h) => ({ role: h.role, content: h.content })),
+    ...safeHistory.map((h) => ({ role: h.role, content: h.content })),
     { role: 'user', content: userQuestion },
   ];
 
-  // 1. 优先通过 NAS / 总控服务端网关发起在线 API 流式调用（免跨域 + 自动复用服务端托管 Key）
-  try {
-    const res = await hubFetch(hub, '/api/ai/chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        provider: config.provider,
-        baseUrl: config.baseUrl,
-        apiKey: config.apiKey,
-        model: config.model,
-        messages,
-        enableThinking: config.enableThinking,
-      }),
-      signal,
-    });
+  // 1. 优先通过 NAS / 总控服务端网关发起在线 API 流式调用（纯静态 GitHub Pages 未填远端 Hub 时跳过无意义 405）
+  if (!isStaticHostingWithoutExplicitHub(hub)) {
+    try {
+      const res = await hubFetch(hub, '/api/ai/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: config.provider,
+          baseUrl: config.baseUrl,
+          apiKey: effectiveApiKey,
+          model: config.model,
+          messages,
+          enableThinking: config.enableThinking,
+        }),
+        signal,
+      });
 
-    if (res.status === 400 || res.status === 401) {
-      const data = await res.json().catch(() => null);
-      throw new Error(data?.error || `总控拒绝请求 (HTTP ${res.status})`);
-    }
-    if (res.ok && res.body) {
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buf = '';
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        const lines = buf.split('\n');
-        buf = lines.pop() || '';
-        for (const raw of lines) {
-          const line = raw.trim();
-          if (!line.startsWith('data:')) continue;
-          const payload = line.slice(5).trim();
-          if (!payload) continue;
-          const parsed = JSON.parse(payload);
-          if (parsed.error) {
-            throw new Error(parsed.error);
-          }
-          if (parsed.delta || parsed.thinkingDelta) {
-            onDelta(parsed.delta || '', parsed.thinkingDelta || '');
+      if (res.status === 400 || res.status === 401) {
+        const data = await res.json().catch(() => null);
+        throw new Error(data?.error || `总控拒绝请求 (HTTP ${res.status})`);
+      }
+      if (res.ok && res.body) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buf = '';
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          const lines = buf.split('\n');
+          buf = lines.pop() || '';
+          for (const raw of lines) {
+            const line = raw.trim();
+            if (!line.startsWith('data:')) continue;
+            const payload = line.slice(5).trim();
+            if (!payload) continue;
+            const parsed = JSON.parse(payload);
+            if (parsed.error) {
+              throw new Error(parsed.error);
+            }
+            if (parsed.delta || parsed.thinkingDelta) {
+              onDelta(parsed.delta || '', parsed.thinkingDelta || '');
+            }
           }
         }
+        return;
       }
-      return;
-    }
-  } catch (err) {
-    if (signal.aborted) return;
-    if (
-      err instanceof Error &&
-      !/Failed to fetch|NetworkError|Load failed/i.test(err.message)
-    ) {
-      throw err;
+    } catch (err) {
+      if (signal.aborted) return;
+      if (
+        err instanceof Error &&
+        !/Failed to fetch|NetworkError|Load failed/i.test(err.message)
+      ) {
+        throw err;
+      }
     }
   }
 
-  // 2. 降级直连通道：单文件 HTML 离线未连总控服务时，使用本机保存的 API Key 浏览器直连国内外接口
-  if (config.provider !== 'ollama' && config.apiKey.trim()) {
+  // 2. 降级直连通道：单文件 HTML 或纯静态托管未连总控服务时，使用绑定到当前目标地址的显式 API Key 直连
+  if (config.provider !== 'ollama' && effectiveApiKey) {
     const cleanBase = config.baseUrl.trim().replace(/\/+$/, '');
+    let parsedHost = '';
+    try {
+      parsedHost = new URL(cleanBase).hostname.toLowerCase();
+    } catch {
+      parsedHost = '';
+    }
     const isAnthropic =
-      config.provider === 'anthropic' || cleanBase.includes('api.anthropic.com');
+      config.provider === 'anthropic' ||
+      (config.provider === 'custom' && parsedHost === 'api.anthropic.com');
 
     if (isAnthropic) {
       const anthropicEndpoint = cleanBase.endsWith('/messages')
@@ -487,7 +1087,7 @@ export async function streamLegalAiAnswer(params: {
       const directRes = await fetch(anthropicEndpoint, {
         method: 'POST',
         headers: {
-          'x-api-key': config.apiKey.trim(),
+          'x-api-key': effectiveApiKey,
           'anthropic-version': '2023-06-01',
           'anthropic-dangerous-direct-browser-access': 'true',
           'Content-Type': 'application/json',
@@ -542,7 +1142,7 @@ export async function streamLegalAiAnswer(params: {
     const directRes = await fetch(endpoint, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${config.apiKey.trim()}`,
+        Authorization: `Bearer ${effectiveApiKey}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
@@ -582,5 +1182,5 @@ export async function streamLegalAiAnswer(params: {
     return;
   }
 
-  throw new Error('请先点击右上角「配置在线 API」填入你的第三方 API Key');
+  throw new Error('请先点击右上角「配置模型」填入适用于当前接口的 API Key，或连接自托管服务端。');
 }

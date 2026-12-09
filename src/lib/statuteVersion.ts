@@ -173,11 +173,13 @@ export function countStatuteFamilies(docs: StatuteVersionMetaLike[]): number {
 
 /**
  * AI 默认关联上下文（挂载的关联单行法/司解）是否应排除非施行中版本。
+ * 严格策略：仅允许明确为 `effective` 的版本进入默认挂载；
+ * `not_yet_effective`、`superseded`、`repealed` 与缺施行日的 `unknown` 一律不默认挂载为「施行中」。
  */
 export function isExcludedFromDefaultAiMount(
   meta: StatuteVersionMetaLike | null | undefined,
   asOfDateIso: string = getLocalTodayIso()
 ): boolean {
   const { status } = resolveStatuteStatus(meta, asOfDateIso);
-  return status === 'not_yet_effective' || status === 'superseded' || status === 'repealed';
+  return status !== 'effective';
 }

@@ -68,6 +68,13 @@ describe('statuteVersion resolution & Trademark Law versioning', () => {
     expect(resolveStatuteStatus({ docId: 'x', effectiveFrom: '2024-01-01' }, 'bad-date').status).toBe(
       'unknown'
     );
+    // unknown 效力法源必须被排除出 AI 默认「施行中」挂载
+    expect(isExcludedFromDefaultAiMount({ docId: 'x', effectiveFrom: null }, '2026-12-09')).toBe(
+      true
+    );
+    expect(isExcludedFromDefaultAiMount({ docId: 'x', effectiveFrom: '' }, '2026-12-09')).toBe(
+      true
+    );
   });
 
   it('ensures every companion doc in corpus.json carries explicit valid metadata and 40 unique families', () => {
@@ -79,6 +86,18 @@ describe('statuteVersion resolution & Trademark Law versioning', () => {
       expect(d.versionId).toBeTruthy();
       expect(d.effectiveFrom).toMatch(/^\d{4}-\d{2}-\d{2}$/);
       expect(d.docNo).not.toBe('最新修订版');
+    }
+
+    const corpusRaw = JSON.parse(
+      fs.readFileSync(path.resolve(process.cwd(), 'public/data/corpus.json'), 'utf8')
+    );
+    expect(corpusRaw.version).toBe('2026.12.09-open-v1.0.1');
+    const teachingExamples = (corpusRaw.cases as Array<{ id: string; source: string; isTeachingExample?: boolean }>).filter(
+      (c) => c.isTeachingExample
+    );
+    expect(teachingExamples).toHaveLength(6);
+    for (const ex of teachingExamples) {
+      expect(ex.source).toContain('教学示例');
     }
   });
 

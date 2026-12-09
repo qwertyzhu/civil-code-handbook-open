@@ -5,7 +5,9 @@ services:
     container_name: civil-code-handbook
     restart: unless-stopped
     ports:
-      - "3721:3721"
+      # 默认仅绑定本机环回地址，避免未配置 HUB_ACCESS_TOKEN 时在共享网络中裸露无鉴权实例。
+      # 如需局域网 / NAS 跨设备访问，请先在 .env 中设置强随机 HUB_ACCESS_TOKEN，再改为 "3721:3721"。
+      - "127.0.0.1:3721:3721"
     env_file:
       - path: .env
         required: false

@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type RequestListener } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -264,5 +264,34 @@ it('only sends WebDAV requests to exact configured or allowlisted destinations',
     });
   } finally {
     await upstream.close();
+  }
+});
+
+it('returns 404 for missing static assets instead of falling back to 200 text/html', async () => {
+  const distDir = mkdtempSync(join(tmpdir(), 'civil-dist-test-'));
+  mkdirSync(join(distDir, 'assets'), { recursive: true });
+  writeFileSync(join(distDir, 'index.html'), '<!doctype html><title>Handbook</title>');
+  try {
+    await withHub({ DIST_DIR: distDir }, async ({ url }) => {
+      const missingCorpus = await fetch(url + '/data/corpus.json?v=test');
+      expect(missingCorpus.status).toBe(404);
+      expect(missingCorpus.headers.get('content-type')).not.toContain('text/html');
+
+      const missingJs = await fetch(url + '/assets/missing-chunk.js');
+      expect(missingJs.status).toBe(404);
+
+      const missingJsonAccept = await fetch(url + '/some-non-html-endpoint', {
+        headers: { Accept: 'application/json' },
+      });
+      expect(missingJsonAccept.status).toBe(404);
+
+      const spaNav = await fetch(url + '/article/585', {
+        headers: { Accept: 'text/html,application/xhtml+xml' },
+      });
+      expect(spaNav.status).toBe(200);
+      expect(spaNav.headers.get('content-type')).toContain('text/html');
+    });
+  } finally {
+    rmSync(distDir, { recursive: true, force: true });
   }
 });

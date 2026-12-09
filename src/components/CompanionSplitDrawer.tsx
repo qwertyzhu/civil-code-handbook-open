@@ -24,6 +24,7 @@ interface CompanionSplitDrawerProps {
   open: boolean;
   doc: CompanionLegalDoc | null;
   highlightItemId: string | null;
+  asOfDate: string;
   anchorCivilArticle: StatuteArticle;
   companionReadIds: Record<string, number>;
   articlesByNo: Map<number, StatuteArticle>;
@@ -40,6 +41,7 @@ export const CompanionSplitDrawer: React.FC<CompanionSplitDrawerProps> = ({
   open,
   doc,
   highlightItemId,
+  asOfDate,
   anchorCivilArticle,
   companionReadIds,
   articlesByNo,
@@ -101,7 +103,7 @@ export const CompanionSplitDrawer: React.FC<CompanionSplitDrawerProps> = ({
   };
 
   if (!open || !doc) return null;
-  const docStatus = resolveStatuteStatus(doc);
+  const docStatus = resolveStatuteStatus(doc, asOfDate);
 
   return (
     <div
@@ -239,7 +241,7 @@ export const CompanionSplitDrawer: React.FC<CompanionSplitDrawerProps> = ({
                   <button
                     type="button"
                     onClick={async () => {
-                      await navigator.clipboard.writeText(formatCourtInterpCitation(it));
+                      await navigator.clipboard.writeText(formatCourtInterpCitation(it, asOfDate));
                       setCopiedId(it.id);
                       setTimeout(() => setCopiedId(null), 1600);
                     }}

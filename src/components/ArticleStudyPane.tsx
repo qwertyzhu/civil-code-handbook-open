@@ -89,6 +89,7 @@ interface ArticleStudyPaneProps {
   onCreateFlashcard: (articleNo: number, cardType: string, front: string, back: string) => void;
   onAskAiArticle: (article: StatuteArticle) => void;
   onAskAiCompanionItem: (item: CompanionDocItem) => void;
+  asOfDate?: string;
 }
 
 const MASTERY_META: { value: MasteryStatus; label: string; activeCls: string }[] = [
@@ -155,6 +156,7 @@ export const ArticleStudyPane: React.FC<ArticleStudyPaneProps> = ({
   onCreateFlashcard,
   onAskAiArticle,
   onAskAiCompanionItem,
+  asOfDate,
 }) => {
   const [showAllInterps, setShowAllInterps] = useState(false);
   const [noteCategory, setNoteCategory] = useState<NoteCategory>('诉讼要件/代理词');
@@ -1289,7 +1291,7 @@ export const ArticleStudyPane: React.FC<ArticleStudyPaneProps> = ({
 
               <div className="flex items-center gap-2 flex-wrap">
                 {chapterCompanionDocs.map((doc) => {
-                  const st = resolveStatuteStatus(doc);
+                  const st = resolveStatuteStatus(doc, asOfDate);
                   return (
                     <button
                       key={doc.docId}
@@ -1346,40 +1348,55 @@ export const ArticleStudyPane: React.FC<ArticleStudyPaneProps> = ({
             <div className="space-y-2.5">
               {detailedCases.map((c) => {
                 const isExp = expandedCaseId === c.id;
+                const isExample = Boolean(c.isTeachingExample || c.source.includes('教学示例'));
                 return (
                   <div
                     key={c.id}
-                    className="rounded-xl border border-amber-200/70 bg-amber-50/35 p-3 text-xs space-y-1.5"
+                    className={`rounded-xl border p-3 text-xs space-y-1.5 ${
+                      isExample
+                        ? 'border-slate-300/80 bg-slate-50/70'
+                        : 'border-amber-200/70 bg-amber-50/35'
+                    }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="px-1.5 py-0.5 rounded bg-amber-200/70 text-amber-950 font-semibold text-[10px]">
+                      <span
+                        className={`px-1.5 py-0.5 rounded font-semibold text-[10px] ${
+                          isExample
+                            ? 'bg-slate-200/90 text-slate-700'
+                            : 'bg-amber-200/70 text-amber-950'
+                        }`}
+                      >
                         {c.source}
                       </span>
                       <button
                         onClick={() => setExpandedCaseId(isExp ? null : c.id)}
                         className="text-amber-800 hover:underline font-medium"
                       >
-                        {isExp ? '收起案情' : '展开全文'}
+                        {isExp ? '收起详情' : '展开全文'}
                       </button>
                     </div>
                     <div className="font-bold text-slate-900 text-[13px] leading-snug">
                       {c.title}
                     </div>
                     <p className="text-slate-700 leading-relaxed">
-                      <span className="font-semibold text-slate-900">【裁判要旨】</span>
+                      <span className="font-semibold text-slate-900">
+                        {isExample ? '【规则要点】' : '【裁判要旨】'}
+                      </span>
                       {c.holdingGist}
                     </p>
                     {isExp && (
                       <div className="pt-2 mt-2 border-t border-amber-200/60 space-y-1.5 text-slate-700">
                         {c.facts && (
                           <p>
-                            <span className="font-semibold text-slate-900">【基本案情】</span>
+                            <span className="font-semibold text-slate-900">
+                              {isExample ? '【示意场景】' : '【基本案情】'}
+                            </span>
                             {c.facts}
                           </p>
                         )}
                         {c.analysis && (
                           <p>
-                            <span className="font-semibold text-slate-900">【实务解析】</span>
+                            <span className="font-semibold text-slate-900">【编者要点】</span>
                             {c.analysis}
                           </p>
                         )}
