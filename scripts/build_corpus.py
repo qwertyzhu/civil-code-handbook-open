@@ -1151,7 +1151,7 @@ def main() -> None:
     sister_law_count = sum(1 for d in companion_docs if d["groupKind"] != "interp")
 
     corpus = {
-        "version": "2026.12.09-open-v1.0.3",
+        "version": "2026.12.09-open-v1.0.4",
         "stats": {
             "totalArticles": len(articles),
             "sTierCount": s_count,

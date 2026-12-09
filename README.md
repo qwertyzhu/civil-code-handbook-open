@@ -5,7 +5,7 @@
 面向民商事法律实务与研习场景的本地优先法典工作台，支持《中华人民共和国民法典》1,260 条与配套司法解释、单行法、程序证据法同屏对照、版本效力按日判定、简称条号直达检索、纯公历期间/分场景利息测算，以及可选的自托管跨端同步与 AI 问答。
 
 - **在线静态演示（GitHub Pages）**：https://qwertyzhu.github.io/civil-code-handbook-open/（纯前端静态运行，笔记与进度仅存你自己的浏览器本地；无后端、无预置密钥）
-- **单文件本地版下载**：可在 [Releases](https://github.com/qwertyzhu/civil-code-handbook-open/releases) 下载 `civil-code-handbook-v1.0.3-standalone.html`（显示标签：民法典实务研习手册单文件本地版 HTML），双击用浏览器直接打开使用。
+- **单文件本地版下载**：可在 [Releases](https://github.com/qwertyzhu/civil-code-handbook-open/releases) 下载 `civil-code-handbook-v1.0.4-standalone.html`（显示标签：民法典实务研习手册单文件本地版 HTML），双击用浏览器直接打开使用。
 
 ## 联网与离线边界说明
 
