@@ -1,0 +1,408 @@
+@import "tailwindcss";
+
+/* ================= 「案头书」语义设计变量（纸面 Light / 墨夜 Dark） ================= */
+:root {
+  color-scheme: light;
+  --canvas: #F4F1E9;
+  --surface: #FFFCF6;
+  --surface-alt: #ECE7DC;
+  --ink: #221F1B;
+  --muted: #655E54;
+  --line: #DDD5C8;
+  --accent: #A32B2B;
+  --accent-hover: #8B2222;
+  --on-accent: #FFFFFF;
+  --accent-soft: #F6E6DF;
+  --semantic-good: #315844;
+  --semantic-good-bg: #EAF1EC;
+  --semantic-good-line: #B8CEBF;
+  --semantic-warn: #7B501E;
+  --semantic-warn-bg: #F6EDE0;
+  --semantic-warn-line: #DEC5A2;
+  --shadow-popover: 0 16px 36px rgba(52, 36, 30, 0.10);
+  --backdrop-scrim: rgba(34, 31, 27, 0.34);
+  --font-serif-statute: "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
+  --font-sans-ui: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --canvas: #171819;
+  --surface: #222325;
+  --surface-alt: #2A2B2E;
+  --ink: #F4EFE6;
+  --muted: #C0B8AC;
+  --line: #514B45;
+  --accent: #F6A39B;
+  --accent-hover: #F9B8B1;
+  --on-accent: #261917;
+  --accent-soft: #3B2827;
+  --semantic-good: #B2D9BB;
+  --semantic-good-bg: #1E2D24;
+  --semantic-good-line: #3C5D49;
+  --semantic-warn: #F7C98E;
+  --semantic-warn-bg: #322619;
+  --semantic-warn-line: #6C5130;
+  --shadow-popover: 0 18px 40px rgba(0, 0, 0, 0.48);
+  --backdrop-scrim: rgba(10, 10, 11, 0.62);
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-surface-alt: var(--surface-alt);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-on-accent: var(--on-accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-good: var(--semantic-good);
+  --color-good-bg: var(--semantic-good-bg);
+  --color-good-line: var(--semantic-good-line);
+  --color-warn: var(--semantic-warn);
+  --color-warn-bg: var(--semantic-warn-bg);
+  --color-warn-line: var(--semantic-warn-line);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    background-color: var(--canvas);
+    color: var(--ink);
+    overflow-x: clip;
+  }
+
+  body {
+    font-family: var(--font-sans-ui);
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  ::selection {
+    background-color: var(--accent-soft);
+    color: var(--ink);
+  }
+
+  :where(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
+
+.font-statute {
+  font-family: var(--font-serif-statute);
+}
+
+.shadow-desk {
+  box-shadow: var(--shadow-popover);
+}
+
+/* ================= 克制动效（严格限定三处，仅用 transform / opacity） ================= */
+@keyframes deskSearchIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes deskDrawerIn {
+  from {
+    opacity: 0.4;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes deskStampPop {
+  0% {
+    transform: scale(0.96);
+  }
+  60% {
+    transform: scale(1.02);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.desk-search-enter {
+  animation: deskSearchIn 160ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.desk-drawer-enter {
+  animation: deskDrawerIn 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.desk-stamp-pop:active {
+  animation: deskStampPop 160ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .desk-search-enter,
+  .desk-drawer-enter,
+  .desk-stamp-pop,
+  .animate-pulse,
+  .animate-spin {
+    animation: none !important;
+  }
+  * {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ================= 纸面浅色全局温润化（消除冷灰/刺眼渐变） ================= */
+:root:not([data-theme="dark"]) .bg-white {
+  background-color: var(--surface);
+}
+:root:not([data-theme="dark"]) .bg-slate-50,
+:root:not([data-theme="dark"]) .bg-slate-50\/90,
+:root:not([data-theme="dark"]) .bg-slate-50\/80,
+:root:not([data-theme="dark"]) .bg-slate-50\/70,
+:root:not([data-theme="dark"]) .bg-slate-50\/50 {
+  background-color: #F4EFE5;
+}
+:root:not([data-theme="dark"]) .bg-slate-100,
+:root:not([data-theme="dark"]) .bg-slate-200\/80,
+:root:not([data-theme="dark"]) .bg-slate-200\/90 {
+  background-color: var(--surface-alt);
+}
+:root:not([data-theme="dark"]) .border-slate-200,
+:root:not([data-theme="dark"]) .border-slate-200\/90,
+:root:not([data-theme="dark"]) .border-slate-200\/80,
+:root:not([data-theme="dark"]) .border-slate-200\/70,
+:root:not([data-theme="dark"]) .border-slate-100 {
+  border-color: var(--line);
+}
+:root:not([data-theme="dark"]) .text-slate-950,
+:root:not([data-theme="dark"]) .text-slate-900 {
+  color: var(--ink);
+}
+:root:not([data-theme="dark"]) .text-slate-800,
+:root:not([data-theme="dark"]) .text-slate-700 {
+  color: #36312B;
+}
+:root:not([data-theme="dark"]) .text-slate-600,
+:root:not([data-theme="dark"]) .text-slate-500,
+:root:not([data-theme="dark"]) .text-slate-400 {
+  color: var(--muted);
+}
+:root:not([data-theme="dark"]) .divide-slate-100 > :not([hidden]) ~ :not([hidden]) {
+  border-color: var(--line);
+}
+/* 纸面主操作条用沉稳墨炭或印泥红替代黑金渐变 */
+:root:not([data-theme="dark"]) .bg-gradient-to-r.from-slate-900 {
+  background-image: none;
+  background-color: #2A2520;
+  color: #FAF6EE;
+}
+:root:not([data-theme="dark"]) .bg-slate-900.text-amber-300,
+:root:not([data-theme="dark"]) .bg-slate-950.text-amber-300 {
+  background-color: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+:root:not([data-theme="dark"]) .bg-slate-900.text-amber-300:hover,
+:root:not([data-theme="dark"]) .bg-slate-950.text-amber-300:hover {
+  background-color: var(--accent-hover);
+}
+:root:not([data-theme="dark"]) .bg-indigo-950 {
+  background-color: #2A2520;
+}
+:root:not([data-theme="dark"]) .text-indigo-700,
+:root:not([data-theme="dark"]) .text-indigo-800 {
+  color: var(--accent);
+}
+
+/* ================= 墨夜深色全视图高对比语义映射 ================= */
+[data-theme="dark"] .bg-white,
+[data-theme="dark"] .bg-white\/95,
+[data-theme="dark"] .bg-white\/70 {
+  background-color: var(--surface) !important;
+}
+[data-theme="dark"] .bg-slate-50,
+[data-theme="dark"] .bg-slate-50\/90,
+[data-theme="dark"] .bg-slate-50\/80,
+[data-theme="dark"] .bg-slate-50\/70,
+[data-theme="dark"] .bg-slate-50\/60,
+[data-theme="dark"] .bg-slate-50\/50,
+[data-theme="dark"] .bg-slate-100,
+[data-theme="dark"] .bg-slate-200,
+[data-theme="dark"] .bg-slate-200\/80,
+[data-theme="dark"] .bg-slate-200\/90 {
+  background-color: var(--surface-alt) !important;
+}
+[data-theme="dark"] .bg-slate-900,
+[data-theme="dark"] .bg-slate-950,
+[data-theme="dark"] .bg-indigo-950 {
+  background-color: #1B1C1E !important;
+}
+[data-theme="dark"] .bg-slate-900.text-amber-300,
+[data-theme="dark"] .bg-slate-950.text-amber-300,
+[data-theme="dark"] .bg-amber-400.text-slate-950,
+[data-theme="dark"] .bg-amber-500.text-slate-950 {
+  background-color: var(--accent) !important;
+  border-color: var(--accent) !important;
+  color: var(--on-accent) !important;
+}
+[data-theme="dark"] .bg-slate-900.text-white {
+  background-color: #34312E !important;
+  color: var(--ink) !important;
+}
+[data-theme="dark"] .bg-gradient-to-r.from-slate-900,
+[data-theme="dark"] .bg-gradient-to-r.from-slate-950,
+[data-theme="dark"] .bg-gradient-to-r.from-indigo-950 {
+  background-image: none !important;
+  background-color: #252322 !important;
+  border-color: var(--line) !important;
+  color: var(--ink) !important;
+}
+[data-theme="dark"] .border-slate-100,
+[data-theme="dark"] .border-slate-200,
+[data-theme="dark"] .border-slate-200\/90,
+[data-theme="dark"] .border-slate-200\/80,
+[data-theme="dark"] .border-slate-200\/70,
+[data-theme="dark"] .border-slate-300,
+[data-theme="dark"] .border-indigo-100,
+[data-theme="dark"] .border-indigo-200,
+[data-theme="dark"] .border-indigo-200\/70,
+[data-theme="dark"] .border-purple-200,
+[data-theme="dark"] .border-teal-200,
+[data-theme="dark"] .border-orange-200 {
+  border-color: var(--line) !important;
+}
+[data-theme="dark"] .divide-slate-100 > :not([hidden]) ~ :not([hidden]) {
+  border-color: var(--line) !important;
+}
+[data-theme="dark"] .text-slate-950,
+[data-theme="dark"] .text-slate-900,
+[data-theme="dark"] .text-slate-800 {
+  color: var(--ink) !important;
+}
+[data-theme="dark"] .text-slate-700,
+[data-theme="dark"] .text-slate-600,
+[data-theme="dark"] .text-slate-500,
+[data-theme="dark"] .text-slate-400 {
+  color: var(--muted) !important;
+}
+/* 语义浅底卡片在墨夜模式下转为低饱和暗底 + 高对比字色（>=4.5:1） */
+[data-theme="dark"] .bg-amber-50,
+[data-theme="dark"] .bg-amber-50\/90,
+[data-theme="dark"] .bg-amber-50\/80,
+[data-theme="dark"] .bg-amber-50\/70,
+[data-theme="dark"] .bg-amber-50\/60,
+[data-theme="dark"] .bg-amber-50\/50,
+[data-theme="dark"] .bg-amber-50\/40,
+[data-theme="dark"] .bg-amber-100,
+[data-theme="dark"] .bg-amber-100\/80,
+[data-theme="dark"] .bg-orange-50 {
+  background-color: var(--semantic-warn-bg) !important;
+  border-color: var(--semantic-warn-line) !important;
+}
+[data-theme="dark"] .text-amber-950,
+[data-theme="dark"] .text-amber-900,
+[data-theme="dark"] .text-amber-800,
+[data-theme="dark"] .text-amber-700,
+[data-theme="dark"] .text-amber-600,
+[data-theme="dark"] .text-orange-800 {
+  color: var(--semantic-warn) !important;
+}
+[data-theme="dark"] .bg-emerald-50,
+[data-theme="dark"] .bg-emerald-50\/60,
+[data-theme="dark"] .bg-emerald-50\/50,
+[data-theme="dark"] .bg-emerald-50\/15,
+[data-theme="dark"] .bg-emerald-100,
+[data-theme="dark"] .bg-teal-50 {
+  background-color: var(--semantic-good-bg) !important;
+  border-color: var(--semantic-good-line) !important;
+}
+[data-theme="dark"] .text-emerald-950,
+[data-theme="dark"] .text-emerald-900,
+[data-theme="dark"] .text-emerald-800,
+[data-theme="dark"] .text-emerald-700,
+[data-theme="dark"] .text-teal-800 {
+  color: var(--semantic-good) !important;
+}
+[data-theme="dark"] .bg-rose-50,
+[data-theme="dark"] .bg-rose-50\/90,
+[data-theme="dark"] .bg-rose-50\/50,
+[data-theme="dark"] .bg-rose-100 {
+  background-color: var(--accent-soft) !important;
+  border-color: #6B423F !important;
+}
+[data-theme="dark"] .text-rose-950,
+[data-theme="dark"] .text-rose-900,
+[data-theme="dark"] .text-rose-800,
+[data-theme="dark"] .text-rose-700,
+[data-theme="dark"] .text-rose-600 {
+  color: var(--accent) !important;
+}
+[data-theme="dark"] .bg-indigo-50,
+[data-theme="dark"] .bg-indigo-50\/85,
+[data-theme="dark"] .bg-indigo-50\/45,
+[data-theme="dark"] .bg-indigo-100,
+[data-theme="dark"] .bg-purple-50 {
+  background-color: #292A30 !important;
+}
+[data-theme="dark"] .text-indigo-950,
+[data-theme="dark"] .text-indigo-900,
+[data-theme="dark"] .text-indigo-800,
+[data-theme="dark"] .text-indigo-700,
+[data-theme="dark"] .text-purple-900,
+[data-theme="dark"] .text-purple-800 {
+  color: #D2D5E8 !important;
+}
+[data-theme="dark"] input,
+[data-theme="dark"] select,
+[data-theme="dark"] textarea {
+  background-color: #1B1C1E !important;
+  color: var(--ink) !important;
+  border-color: var(--line) !important;
+}
+[data-theme="dark"] input::placeholder,
+[data-theme="dark"] textarea::placeholder {
+  color: #8F877D !important;
+}
+[data-theme="dark"] mark {
+  color: #F4EFE6 !important;
+  background-color: rgba(246, 163, 155, 0.25) !important;
+}
+[data-theme="dark"] .hover\:bg-slate-50:hover,
+[data-theme="dark"] .hover\:bg-slate-100:hover,
+[data-theme="dark"] .hover\:bg-amber-50:hover,
+[data-theme="dark"] .hover\:bg-amber-50\/60:hover,
+[data-theme="dark"] .hover\:bg-amber-50\/50:hover,
+[data-theme="dark"] .hover\:bg-amber-50\/30:hover {
+  background-color: #32312E !important;
+}
+
+/* 自定义温润滚动条与移动端安全区 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--line);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--muted);
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}

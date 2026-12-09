@@ -1,0 +1,19 @@
+{
+  "name": "民法典实务研习手册",
+  "short_name": "民法典研习",
+  "description": "1260条民法典全文 + 配套司法解释与民商事单行法同屏联动 + 诉讼要件与非诉合同排雷工作台",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#F4F1E9",
+  "theme_color": "#F4F1E9",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

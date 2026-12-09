@@ -1,0 +1,17 @@
+services:
+  civil-code-hub:
+    build: .
+    image: civil-code-handbook:local
+    container_name: civil-code-handbook
+    restart: unless-stopped
+    ports:
+      - "3721:3721"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - TZ=Asia/Shanghai
+      - PORT=3721
+      - STORAGE_DIR=/app/server/storage
+    volumes:
+      - ./server/storage:/app/server/storage

@@ -1,0 +1,15 @@
+node_modules/
+dist/
+release/
+server/storage/
+.DS_Store
+*.log
+.env
+.env.*
+!.env.example
+.wrangler/
+*.tsbuildinfo
+__pycache__/
+*.pyc
+*.app/
+*实务研习手册.html
