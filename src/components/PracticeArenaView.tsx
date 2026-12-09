@@ -744,7 +744,7 @@ export const PracticeArenaView: React.FC<PracticeArenaViewProps> = ({
                   className="text-accent hover:underline font-medium"
                 >
                   查阅第{currentCard.articleNo}条
-                  {articlesByNo.get(currentCard.articleNo)
+                  {flipped && articlesByNo.get(currentCard.articleNo)
                     ? ` · ${articlesByNo.get(currentCard.articleNo)!.summaryTitle}`
                     : ''}{' '}
                   →

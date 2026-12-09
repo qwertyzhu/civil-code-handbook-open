@@ -57,6 +57,7 @@ import { isOfficialPortalHomepage, resolveStatuteStatus } from '../lib/statuteVe
 
 interface ArticleStudyPaneProps {
   article: StatuteArticle;
+  splitCompanionOpen?: boolean;
   articlesByNo: Map<number, StatuteArticle>;
   companionItemsById: Map<string, CompanionDocItem>;
   companionDocsById: Map<string, CompanionLegalDoc>;
@@ -132,6 +133,7 @@ function renderBiLinkedText(
 
 export const ArticleStudyPane: React.FC<ArticleStudyPaneProps> = ({
   article,
+  splitCompanionOpen = false,
   articlesByNo,
   companionItemsById,
   companionDocsById,
@@ -371,9 +373,15 @@ export const ArticleStudyPane: React.FC<ArticleStudyPaneProps> = ({
   };
 
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 pb-20 lg:pb-8">
+    <div
+      className={
+        splitCompanionOpen
+          ? 'grid grid-cols-1 gap-5 pb-20 lg:pb-8'
+          : 'grid grid-cols-1 xl:grid-cols-12 gap-5 pb-20 lg:pb-8'
+      }
+    >
       {/* 中左主栏：法条解构 + 司法解释同屏联动 + 诉讼/非诉要件拆解 */}
-      <div className="xl:col-span-8 space-y-5">
+      <div className={splitCompanionOpen ? 'min-w-0 space-y-5' : 'xl:col-span-8 min-w-0 space-y-5'}>
         {/* 若处于跨编实务专题路线中，顶部显示专题导引接力条 */}
         {activeRoute && routeStepInfo && (
           <div className="rounded-2xl bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 text-white p-4 shadow-md border border-amber-500/30">
@@ -1357,7 +1365,7 @@ export const ArticleStudyPane: React.FC<ArticleStudyPaneProps> = ({
       </div>
 
       {/* 右侧辅助栏：快速研习入口 + 权威案例要旨 + 可折叠个人双链笔记 */}
-      <div className="xl:col-span-4 space-y-4">
+      <div className={splitCompanionOpen ? 'min-w-0 space-y-4' : 'xl:col-span-4 min-w-0 space-y-4'}>
         {/* 快速研习入口：优先提供一键对读关联司解与本条即测动作 */}
         <div className="rounded-2xl bg-white border border-slate-200/90 shadow-xs p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
@@ -1432,14 +1440,14 @@ export const ArticleStudyPane: React.FC<ArticleStudyPaneProps> = ({
               <button
                 type="button"
                 onClick={handleOpenQuickCard}
-                className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 font-medium transition"
+                className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-800 font-medium transition"
               >
                 生成复习卡
               </button>
               <button
                 type="button"
                 onClick={() => onAskAiArticle(article)}
-                className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-amber-50 text-slate-700 font-medium transition"
+                className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-amber-50 text-slate-800 font-medium transition"
               >
                 AI 拆解
               </button>

@@ -1327,10 +1327,22 @@ export const App: React.FC = () => {
       </header>
 
       {/* 主体工作区布局 */}
-      <div className="flex-1 max-w-[1520px] w-full mx-auto flex min-w-0">
-        {/* 桌面端左侧常驻法典章节目录树（仅在精读模式下展示，约 240–264px） */}
+      <div
+        className={`flex-1 w-full mx-auto flex min-w-0 ${
+          splitCompanion.open && activeTab === 'read' && companionDocsById.has(splitCompanion.docId)
+            ? 'max-w-[1680px]'
+            : 'max-w-[1520px]'
+        }`}
+      >
+        {/* 桌面端左侧常驻法典章节目录树（仅在精读模式下展示；lg 窄桌面对读时暂让位给并排双栏） */}
         {activeTab === 'read' && (
-          <aside className="hidden lg:block w-60 xl:w-[264px] shrink-0 sticky top-14 h-[calc(100vh-3.5rem)]">
+          <aside
+            className={`${
+              splitCompanion.open && companionDocsById.has(splitCompanion.docId)
+                ? 'hidden xl:block w-60 2xl:w-[264px]'
+                : 'hidden lg:block w-60 xl:w-[264px]'
+            } shrink-0 sticky top-14 h-[calc(100vh-3.5rem)]`}
+          >
             {renderTocSidebar()}
           </aside>
         )}
@@ -1363,10 +1375,21 @@ export const App: React.FC = () => {
         )}
 
         {/* 右侧动态主内容区 */}
-        <main className="flex-1 min-w-0 px-4 py-4 pb-24 sm:px-6 sm:py-6 sm:pb-24 lg:px-8 lg:py-7 lg:pb-10">
+        <main
+          className={`flex-1 min-w-0 px-4 py-4 pb-24 sm:px-6 sm:py-6 sm:pb-24 ${
+            splitCompanion.open &&
+            activeTab === 'read' &&
+            companionDocsById.has(splitCompanion.docId)
+              ? 'lg:px-5 lg:py-6 xl:px-6 lg:pb-10'
+              : 'lg:px-8 lg:py-7 lg:pb-10'
+          }`}
+        >
           {activeTab === 'read' && (
             <ArticleStudyPane
               article={currentArticle}
+              splitCompanionOpen={
+                splitCompanion.open && companionDocsById.has(splitCompanion.docId)
+              }
               articlesByNo={articlesByNo}
               companionItemsById={companionItemsById}
               companionDocsById={companionDocsById}
@@ -1504,6 +1527,27 @@ export const App: React.FC = () => {
             />
           )}
         </main>
+
+        {/* 主法条 ↔ 司法解释左右同屏对照面板（桌面端 sticky 并排占位不遮挡原文，小屏抽屉浮层） */}
+        <CompanionSplitDrawer
+          open={splitCompanion.open && activeTab === 'read'}
+          doc={companionDocsById.get(splitCompanion.docId) || null}
+          highlightItemId={splitCompanion.itemId}
+          asOfDate={asOfDate}
+          anchorCivilArticle={currentArticle}
+          companionReadIds={snapshot.companionReadIds || {}}
+          articlesByNo={articlesByNo}
+          cartKeys={cartKeys}
+          onClose={() => setSplitCompanion((prev) => ({ ...prev, open: false }))}
+          onOpenFullLibrary={handleOpenCompanionDoc}
+          onToggleReadItem={handleToggleCompanionRead}
+          onJumpCivilArticle={(no) => navigateToArticle(no, true)}
+          onAskAiItem={(item) => {
+            setAiTarget({ kind: 'companion', item });
+            setAiDrawerOpen(true);
+          }}
+          onToggleCartItem={handleToggleCartItem}
+        />
       </div>
 
       {/* 手机端底部 5 栏书签导航（>=44px 触控目标 + 安全区适配） */}
@@ -1593,27 +1637,6 @@ export const App: React.FC = () => {
         onSaveAiToNote={(articleNo, category, title, content) =>
           handleSaveNote(articleNo, category, title, content)
         }
-      />
-
-      {/* 主法条 ↔ 司法解释左右同屏对照抽屉 */}
-      <CompanionSplitDrawer
-        open={splitCompanion.open && activeTab === 'read'}
-        doc={companionDocsById.get(splitCompanion.docId) || null}
-        highlightItemId={splitCompanion.itemId}
-        asOfDate={asOfDate}
-        anchorCivilArticle={currentArticle}
-        companionReadIds={snapshot.companionReadIds || {}}
-        articlesByNo={articlesByNo}
-        cartKeys={cartKeys}
-        onClose={() => setSplitCompanion((prev) => ({ ...prev, open: false }))}
-        onOpenFullLibrary={handleOpenCompanionDoc}
-        onToggleReadItem={handleToggleCompanionRead}
-        onJumpCivilArticle={(no) => navigateToArticle(no, true)}
-        onAskAiItem={(item) => {
-          setAiTarget({ kind: 'companion', item });
-          setAiDrawerOpen(true);
-        }}
-        onToggleCartItem={handleToggleCartItem}
       />
 
       {/* 划词即弹荧光笔高亮 / 问 AI / 摘录批注浮窗 */}

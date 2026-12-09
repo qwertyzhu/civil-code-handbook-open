@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookmarkPlus,
   Check,
@@ -55,6 +55,18 @@ export const CompanionSplitDrawer: React.FC<CompanionSplitDrawerProps> = ({
 }) => {
   const [filter, setFilter] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  const scrollItemIntoDrawer = useCallback((itemId: string) => {
+    const container = listRef.current;
+    const el = document.getElementById(`split-comp-${itemId}`);
+    if (!container || !el) return;
+    const cRect = container.getBoundingClientRect();
+    const eRect = el.getBoundingClientRect();
+    const targetTop =
+      container.scrollTop + (eRect.top - cRect.top) - (container.clientHeight - el.clientHeight) / 2;
+    container.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -68,14 +80,10 @@ export const CompanionSplitDrawer: React.FC<CompanionSplitDrawerProps> = ({
   useEffect(() => {
     setFilter('');
     if (open && highlightItemId) {
-      const t = window.setTimeout(() => {
-        document
-          .getElementById(`split-comp-${highlightItemId}`)
-          ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }, 90);
+      const t = window.setTimeout(() => scrollItemIntoDrawer(highlightItemId), 90);
       return () => window.clearTimeout(t);
     }
-  }, [open, doc?.docId, highlightItemId]);
+  }, [open, doc?.docId, highlightItemId, scrollItemIntoDrawer]);
 
   const items = useMemo(() => {
     if (!doc) return [];
@@ -95,11 +103,7 @@ export const CompanionSplitDrawer: React.FC<CompanionSplitDrawerProps> = ({
     const found = doc.items.find((x) => x.itemNo === no);
     if (!found) return;
     setFilter('');
-    setTimeout(() => {
-      document
-        .getElementById(`split-comp-${found.id}`)
-        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }, 50);
+    setTimeout(() => scrollItemIntoDrawer(found.id), 50);
   };
 
   if (!open || !doc) return null;
@@ -109,7 +113,7 @@ export const CompanionSplitDrawer: React.FC<CompanionSplitDrawerProps> = ({
     <div
       role="complementary"
       aria-label="同屏对照法规抽屉"
-      className="desk-drawer-enter fixed inset-y-0 right-0 z-40 w-full sm:w-[540px] xl:w-[600px] bg-surface shadow-desk border-l border-line flex flex-col"
+      className="desk-drawer-enter fixed inset-y-0 right-0 z-40 w-full sm:w-[520px] lg:sticky lg:top-14 lg:inset-auto lg:z-20 lg:h-[calc(100vh-3.5rem)] lg:w-[440px] xl:w-[480px] 2xl:w-[560px] lg:shrink-0 bg-surface shadow-desk lg:shadow-none border-l border-line flex flex-col"
     >
       {/* 顶部同屏对照栏（纸墨双书并排对读，不遮蔽左侧原文） */}
       <div className="px-4 py-3.5 bg-surface border-b border-line text-ink flex items-center justify-between gap-2 shrink-0">
@@ -170,7 +174,7 @@ export const CompanionSplitDrawer: React.FC<CompanionSplitDrawerProps> = ({
       </div>
 
       {/* 条文流 */}
-      <div className="flex-1 overflow-y-auto p-3.5 space-y-3 bg-slate-50/50 pb-20">
+      <div ref={listRef} className="flex-1 overflow-y-auto p-3.5 space-y-3 bg-slate-50/50 pb-20">
         {items.map((it) => {
           const isHighlighted = it.id === highlightItemId;
           const isRead = (companionReadIds[it.id] || 0) > 0;
