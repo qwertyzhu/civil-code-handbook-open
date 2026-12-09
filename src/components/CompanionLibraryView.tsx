@@ -469,15 +469,30 @@ export const CompanionLibraryView: React.FC<CompanionLibraryViewProps> = ({
                       href={selectedDoc.officialUrl}
                       target="_blank"
                       rel="noopener noreferrer"
+                      onClick={() => {
+                        if (isHomepage) {
+                          navigator.clipboard?.writeText(selectedDoc.fullTitle).catch(() => {});
+                          const key = `official-${selectedDoc.docId}`;
+                          setCopiedId(key);
+                          window.setTimeout(
+                            () => setCopiedId((prev) => (prev === key ? null : prev)),
+                            2000
+                          );
+                        }
+                      }}
                       title={
                         isHomepage
-                          ? '当前链接指向国家法律法规数据库首页入口，请使用法规名称或文号站内检索核验全文'
+                          ? '点击将自动复制法规全称并打开国家法律法规数据库首页检索入口'
                           : '在新标签页打开该文件的官方发布页面'
                       }
                       className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-900 text-amber-300 hover:bg-slate-800 text-xs font-semibold shrink-0"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />{' '}
-                      {isHomepage ? '国家法律法规数据库（检索入口）↗' : '官方源核实全文↗'}
+                      {isHomepage
+                        ? copiedId === `official-${selectedDoc.docId}`
+                          ? '已复制名称，前往检索↗'
+                          : '国家法律法规数据库（检索入口）↗'
+                        : '官方源核实全文↗'}
                     </a>
                   );
                 })()}

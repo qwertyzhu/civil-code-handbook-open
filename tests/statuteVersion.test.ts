@@ -93,7 +93,7 @@ describe('statuteVersion resolution & Trademark Law versioning', () => {
     const corpusRaw = JSON.parse(
       fs.readFileSync(path.resolve(process.cwd(), 'public/data/corpus.json'), 'utf8')
     );
-    expect(corpusRaw.version).toBe('2026.12.09-open-v1.0.2');
+    expect(corpusRaw.version).toBe('2026.12.09-open-v1.0.3');
     const teachingExamples = (corpusRaw.cases as Array<{ id: string; source: string; isTeachingExample?: boolean }>).filter(
       (c) => c.isTeachingExample
     );

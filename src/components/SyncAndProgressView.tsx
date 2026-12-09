@@ -435,7 +435,7 @@ export const SyncAndProgressView: React.FC<SyncAndProgressViewProps> = ({
               </h2>
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              支持一键同步到你的 Notion 空间、坚果云/绿联 NAS/Alist 等第三方网盘（WebDAV），或直接镜像存入本机 iCloud Drive / 飞书 / 百度 / OneDrive 同步盘。
+              支持一键同步到你的 Notion 空间、坚果云 / 自托管 WebDAV / Alist 等第三方网盘，或直接镜像存入本机 iCloud Drive / 飞书 / 百度 / OneDrive 同步盘。
             </p>
           </div>
 
@@ -482,7 +482,7 @@ export const SyncAndProgressView: React.FC<SyncAndProgressViewProps> = ({
         <div className="flex gap-2 border-b border-slate-100 pb-2 text-xs font-semibold overflow-x-auto">
           {[
             { id: 'notion', label: '📓 Notion 页面 API 一键直推' },
-            { id: 'webdav', label: '☁️ 第三方网盘 WebDAV（坚果云 / 绿联NAS / Alist）' },
+            { id: 'webdav', label: '☁️ 第三方网盘 WebDAV（坚果云 / 自托管 / Alist）' },
             { id: 'localcloud', label: '📂 iCloud / 飞书 / 百度 / OneDrive 本地同步盘直存' },
           ].map((t) => (
             <button
@@ -611,7 +611,7 @@ export const SyncAndProgressView: React.FC<SyncAndProgressViewProps> = ({
         {backupTab === 'webdav' && (
           <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-4 space-y-3 text-xs">
             <p className="text-slate-600 leading-relaxed">
-              💡 原生兼容 <strong>坚果云 WebDAV</strong>（<code className="bg-white px-1 rounded">https://dav.jianguoyun.com/dav/</code>）、<strong>绿联云 NAS / 群晖 WebDAV</strong>，以及通过 <strong>Alist / OpenList</strong> 挂载的百度网盘、阿里云盘、夸克网盘、OneDrive。每次备份自动在网盘 <code className="bg-white px-1 rounded">/CivilCodeHandbook/</code> 目录生成最新 JSON 快照、可读 Markdown 笔记汇编及按日归档副本。
+              💡 原生兼容 <strong>坚果云 WebDAV</strong>（<code className="bg-white px-1 rounded">https://dav.jianguoyun.com/dav/</code>）、<strong>常见自托管 WebDAV 服务</strong>，以及通过 <strong>Alist / OpenList</strong> 挂载的百度网盘、阿里云盘、夸克网盘、OneDrive。每次备份自动在网盘 <code className="bg-white px-1 rounded">/CivilCodeHandbook/</code> 目录生成最新 JSON 快照、可读 Markdown 笔记汇编及按日归档副本。
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
@@ -832,12 +832,12 @@ export const SyncAndProgressView: React.FC<SyncAndProgressViewProps> = ({
             <details open className="rounded-xl border border-slate-200 p-3 bg-slate-50/50">
               <summary className="cursor-pointer font-semibold text-slate-800 flex items-center gap-1.5">
                 <Cloud className="w-4 h-4 text-indigo-600" />
-                24小时总控中心地址切换（绿联 NAS Docker 总控 / 本机服务 / GitHub Gist）
+                24小时总控中心地址切换（Docker 自托管服务 / 本机服务 / GitHub Gist）
               </summary>
               <div className="mt-3 space-y-2.5 text-slate-600">
                 <div>
                   <label className="block font-medium text-slate-700 mb-1">
-                    总控服务器地址（若直接通过 NAS 网址访问留空即可；若在本地双击 HTML 想连 NAS 总控可点选下方预设）
+                    总控服务器地址（若直接通过自托管网址访问留空即可；若在本地双击 HTML 想连同步服务可点选下方预设）
                   </label>
                   <div className="flex items-center gap-1.5 flex-wrap mb-1.5">
                     {[

@@ -489,7 +489,7 @@ export function exportNotionDatabaseCsv(
         '重点法条标记',
         statusLabels[p.status] || '',
         '',
-        'https://flk.npc.gov.cn/',
+        'https://flk.npc.gov.cn/detail?id=ff808081729d1efe01729d50b5c500bf&title=%E4%B8%AD%E5%8D%8E%E4%BA%BA%E6%B0%91%E5%85%B1%E5%92%8C%E5%9B%BD%E6%B0%91%E6%B3%95%E5%85%B8',
         art?.fullText || '',
         new Date(p.updatedAt).toLocaleString('zh-CN'),
       ]
