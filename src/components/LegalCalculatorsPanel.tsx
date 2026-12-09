@@ -18,6 +18,7 @@ import {
   INTEREST_SCENARIO_META,
   calculateLegalInterest,
   type InterestScenario,
+  type LoanUnagreedBenchmarkKind,
   type LoanUnagreedStage,
   type SalePeriodMode,
 } from '../lib/legalInterest';
@@ -151,6 +152,8 @@ export const LegalCalculatorsPanel: React.FC<LegalCalculatorsPanelProps> = ({
   const [salePeriod, setSalePeriod] = useState<SalePeriodMode>('post_2019_08_20');
   const [loanUnagreedStage, setLoanUnagreedStage] =
     useState<LoanUnagreedStage>('overdue_after_due');
+  const [loanUnagreedBenchmarkKind, setLoanUnagreedBenchmarkKind] =
+    useState<LoanUnagreedBenchmarkKind>('overdue_date');
   const [execBaseConfirmed, setExecBaseConfirmed] = useState<boolean>(false);
   const [execBaseNote, setExecBaseNote] = useState<string>('');
   const [copiedPrayer, setCopiedPrayer] = useState(false);
@@ -167,6 +170,7 @@ export const LegalCalculatorsPanel: React.FC<LegalCalculatorsPanelProps> = ({
         endDate: intEndDate,
         salePeriod,
         loanUnagreedStage,
+        loanUnagreedBenchmarkKind,
         execBaseConfirmed,
         execBaseNote,
       }),
@@ -180,6 +184,7 @@ export const LegalCalculatorsPanel: React.FC<LegalCalculatorsPanelProps> = ({
       intEndDate,
       salePeriod,
       loanUnagreedStage,
+      loanUnagreedBenchmarkKind,
       execBaseConfirmed,
       execBaseNote,
     ]
@@ -778,6 +783,33 @@ export const LegalCalculatorsPanel: React.FC<LegalCalculatorsPanelProps> = ({
             >
               自然人借期内无约定（视为无息 0%）
             </button>
+            {loanUnagreedStage === 'overdue_after_due' && (
+              <>
+                <span className="font-semibold text-slate-700 ml-1">LPR 基准日口径：</span>
+                <button
+                  type="button"
+                  onClick={() => setLoanUnagreedBenchmarkKind('overdue_date')}
+                  className={`px-2.5 py-1 rounded-lg border font-medium ${
+                    loanUnagreedBenchmarkKind === 'overdue_date'
+                      ? 'bg-amber-50 border-amber-400 text-amber-950'
+                      : 'bg-white border-slate-200 text-slate-600'
+                  }`}
+                >
+                  逾期还款日（默认）
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLoanUnagreedBenchmarkKind('filing_date')}
+                  className={`px-2.5 py-1 rounded-lg border font-medium ${
+                    loanUnagreedBenchmarkKind === 'filing_date'
+                      ? 'bg-amber-50 border-amber-400 text-amber-950'
+                      : 'bg-white border-slate-200 text-slate-600'
+                  }`}
+                >
+                  起诉/参照时点
+                </button>
+              </>
+            )}
           </div>
         )}
 
@@ -833,19 +865,22 @@ export const LegalCalculatorsPanel: React.FC<LegalCalculatorsPanelProps> = ({
             </div>
           )}
 
-          {interestScenario !== 'judgment_delay' && (
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">
-                {INTEREST_SCENARIO_META[interestScenario].benchmarkPrompt}
-              </label>
-              <input
-                type="date"
-                value={lprBenchmarkDate}
-                onChange={(e) => setLprBenchmarkDate(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-semibold tabular-nums"
-              />
-            </div>
-          )}
+          {interestScenario !== 'judgment_delay' &&
+            !(interestScenario === 'loan_unagreed' && loanUnagreedStage === 'within_term_natural') && (
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  {interestScenario === 'loan_unagreed' && loanUnagreedBenchmarkKind === 'filing_date'
+                    ? '起诉/参照时点（核对对应 1 年期 LPR）'
+                    : INTEREST_SCENARIO_META[interestScenario].benchmarkPrompt}
+                </label>
+                <input
+                  type="date"
+                  value={lprBenchmarkDate}
+                  onChange={(e) => setLprBenchmarkDate(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-semibold tabular-nums"
+                />
+              </div>
+            )}
 
           <div>
             <label className="block font-semibold text-slate-700 mb-1">

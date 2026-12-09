@@ -14,6 +14,7 @@ import {
   resolveEffectiveClientApiKey,
   selectOutboundHistory,
   streamLegalAiAnswer,
+  summarizeAiCitations,
   switchAiProviderConfig,
   verifyVerbatimQuote,
   type AiTutorConfig,
@@ -449,5 +450,200 @@ describe('aiTutor privacy & note isolation', () => {
 
     expect(verifyVerbatimQuote('以民法典第五百八十四条规定的损失为基础', bundle.items[1])).toBe(true);
     expect(verifyVerbatimQuote('捏造的逐字引用原文', bundle.items[1])).toBe(false);
+  });
+
+  it('isolates private note histories across exact note sets (A->B, A->public, close/reopen epoch, date switch)', async () => {
+    const target = { kind: 'civil' as const, article: makeArticle(496) };
+    const ds = { provider: 'deepseek' as const, baseUrl: 'https://api.deepseek.com/v1' };
+    const oa = { provider: 'openai' as const, baseUrl: 'https://api.openai.com/v1' };
+
+    const keyA = buildAiSessionKey(target, ds, 'private', { noteIds: ['note-A'], asOfDate: '2026-12-09', privateEpoch: 0 });
+    const keyB = buildAiSessionKey(target, ds, 'private', { noteIds: ['note-B'], asOfDate: '2026-12-09', privateEpoch: 0 });
+    const keyAB = buildAiSessionKey(target, ds, 'private', { noteIds: ['note-B', 'note-A'], asOfDate: '2026-12-09', privateEpoch: 0 });
+    const keyABOrder = buildAiSessionKey(target, ds, 'private', { noteIds: ['note-A', 'note-B'], asOfDate: '2026-12-09', privateEpoch: 0 });
+    const keyAReopen = buildAiSessionKey(target, ds, 'private', { noteIds: ['note-A'], asOfDate: '2026-12-09', privateEpoch: 1 });
+    const keyADateChanged = buildAiSessionKey(target, ds, 'private', { noteIds: ['note-A'], asOfDate: '2019-01-01', privateEpoch: 0 });
+    const keyPub = buildAiSessionKey(target, ds, 'public', { asOfDate: '2026-12-09' });
+    const keyPubOtherDest = buildAiSessionKey(target, oa, 'public', { asOfDate: '2026-12-09' });
+
+    expect(keyA).not.toBe(keyB);
+    expect(keyA).not.toBe(keyAB);
+    expect(keyAB).toBe(keyABOrder);
+    expect(keyA).not.toBe(keyAReopen);
+    expect(keyA).not.toBe(keyADateChanged);
+    expect(keyA).not.toBe(keyPub);
+    expect(keyPub).not.toBe(keyPubOtherDest);
+
+    const historyFromA: ChatTurn[] = [
+      {
+        id: 'u-a',
+        role: 'user',
+        content: '合成测试问题：结合笔记 A 分析格式条款',
+        createdAt: 1,
+        includedNoteIds: ['note-A'],
+        privacyMode: 'private',
+        destinationKey: 'https://api.deepseek.com/v1',
+        asOfDate: '2026-12-09',
+      },
+      {
+        id: 'a-a',
+        role: 'assistant',
+        content: '合成衍生回答：基于 SYNTHETIC_NOTE_A_TOKEN 的分析',
+        createdAt: 2,
+        includedNoteIds: ['note-A'],
+        privacyMode: 'private',
+        destinationKey: 'https://api.deepseek.com/v1',
+        asOfDate: '2026-12-09',
+      },
+    ];
+
+    // A -> B（同条文同目的地换选笔记）：必须拦截 A 的衍生回答
+    expect(
+      selectOutboundHistory(historyFromA, {
+        privacyMode: 'private',
+        destinationKey: 'https://api.deepseek.com/v1',
+        allowedNoteIds: ['note-B'],
+        asOfDate: '2026-12-09',
+      })
+    ).toEqual([]);
+
+    // A -> 公开
+    expect(
+      selectOutboundHistory(historyFromA, {
+        privacyMode: 'public',
+        destinationKey: 'https://api.deepseek.com/v1',
+        asOfDate: '2026-12-09',
+      })
+    ).toEqual([]);
+
+    // 切换基准日
+    expect(
+      selectOutboundHistory(historyFromA, {
+        privacyMode: 'private',
+        destinationKey: 'https://api.deepseek.com/v1',
+        allowedNoteIds: ['note-A'],
+        asOfDate: '2019-01-01',
+      })
+    ).toEqual([]);
+
+    // 换目的地
+    expect(
+      selectOutboundHistory(historyFromA, {
+        privacyMode: 'private',
+        destinationKey: 'https://api.openai.com/v1',
+        allowedNoteIds: ['note-A'],
+        asOfDate: '2026-12-09',
+      })
+    ).toEqual([]);
+
+    // 相同授权集合与基准日允许保留
+    expect(
+      selectOutboundHistory(historyFromA, {
+        privacyMode: 'private',
+        destinationKey: 'https://api.deepseek.com/v1',
+        allowedNoteIds: ['note-A'],
+        asOfDate: '2026-12-09',
+      })
+    ).toHaveLength(2);
+
+    // 纵深防御：streamLegalAiAnswer 在仅授权 note-B 时绝不发出 note-A 的衍生历史
+    const sentPayloads: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        sentPayloads.push(String(init?.body || ''));
+        if (url.includes('/api/ai/chat')) {
+          throw new TypeError('Failed to fetch');
+        }
+        const encoder = new TextEncoder();
+        const stream = new ReadableStream({
+          start(controller) {
+            controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"ok"}}]}\n\n'));
+            controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+            controller.close();
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      })
+    );
+
+    await streamLegalAiAnswer({
+      hub: { serverBaseUrl: 'http://127.0.0.1:3721', hubAccessToken: '' },
+      config: {
+        provider: 'deepseek',
+        baseUrl: 'https://api.deepseek.com/v1',
+        apiKey: 'sk-synthetic-b',
+        apiKeyBoundTo: 'https://api.deepseek.com/v1',
+        credentialMode: 'client_explicit',
+        model: 'deepseek-chat',
+        enableThinking: false,
+      },
+      systemPrompt: 'sys-b',
+      history: historyFromA,
+      userQuestion: '仅结合笔记 B 提问',
+      privacyMode: 'private',
+      allowedNoteIds: ['note-B'],
+      asOfDate: '2026-12-09',
+      signal: new AbortController().signal,
+      onDelta: () => {},
+    });
+    expect(sentPayloads.length).toBe(2); // hub gateway + direct fallback 两条路径均不夹带 note-A 历史
+    for (const p of sentPayloads) {
+      expect(p).not.toContain('SYNTHETIC_NOTE_A_TOKEN');
+    }
+  });
+
+  it('marks Civil Code as not_yet_effective before 2021-01-01 and summarizes 4 citation states accurately', () => {
+    const art496 = makeArticle(496);
+    const map = new Map<number, StatuteArticle>([[496, art496]]);
+    const compMap = new Map<string, CompanionDocItem>();
+
+    const historic = buildAiEvidence({ kind: 'civil', article: art496 }, map, compMap, '2019-01-01');
+    expect(historic.items[0].effectiveStatus).toBe('not_yet_effective');
+    expect(historic.items[0].effectiveBadge).toContain('尚未施行');
+    expect(historic.items[0].effectiveBadge).toContain('仅供对照');
+    expect(historic.hasTargetNonEffectiveWarning).toBe(true);
+    expect(historic.targetWarningText).toContain('2019-01-01');
+
+    const historicPrompt = buildLegalRagSystemPrompt({ kind: 'civil', article: art496 }, map, compMap, {
+      asOfDate: '2019-01-01',
+      evidenceBundle: historic,
+    });
+    expect(historicPrompt).toContain('尚未施行');
+    expect(historicPrompt).toContain('仅供现行条文对照');
+
+    // 配套法规反向关联《民法典》条文在 2019-01-01 同样不得标为施行中
+    const oldLawItem = {
+      id: 'tm-2019-1',
+      docId: 'law_trademark_2019',
+      groupKind: 'sister',
+      shortTitle: '商标法',
+      docNo: '2019修正',
+      articleLabel: '第一条',
+      itemNo: 1,
+      sectionTitle: '',
+      content: '测试条文',
+      effectiveFrom: '2019-11-01',
+      linkedArticles: [496],
+      isExplicitCite: true,
+    } as CompanionDocItem;
+    const compHistoric = buildAiEvidence({ kind: 'companion', item: oldLawItem }, map, compMap, '2019-12-01');
+    expect(compHistoric.items[0].effectiveStatus).toBe('effective');
+    expect(compHistoric.items[1].effectiveStatus).toBe('not_yet_effective');
+    expect(compHistoric.hasTargetNonEffectiveWarning).toBe(true);
+
+    // 2021-01-01 当日即施行中
+    const effectiveDay = buildAiEvidence({ kind: 'civil', article: art496 }, map, compMap, '2021-01-01');
+    expect(effectiveDay.items[0].effectiveStatus).toBe('effective');
+    expect(effectiveDay.hasTargetNonEffectiveWarning).toBe(false);
+
+    // 引证汇总 4 种状态
+    expect(summarizeAiCitations('依据 [[S1]] 分析。', effectiveDay.items).status).toBe('grounded');
+    expect(summarizeAiCitations('依据 [[S1]] 及 [[第1500条]]。', effectiveDay.items).status).toBe('mixed');
+    expect(summarizeAiCitations('依据第1500条：[[第1500条]]。', effectiveDay.items).status).toBe('unverified_only');
+    expect(summarizeAiCitations('纯自然语言分析，未写双括号依据编号。', effectiveDay.items).status).toBe('no_citations');
   });
 });

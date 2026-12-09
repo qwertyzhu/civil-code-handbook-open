@@ -5,7 +5,9 @@ import {
   countStatuteFamilies,
   getPreferredFamilyVersion,
   isExcludedFromDefaultAiMount,
+  isOfficialPortalHomepage,
   rankCompanionDocsByDate,
+  resolveCivilCodeStatus,
   resolveStatuteStatus,
 } from '../src/lib/statuteVersion';
 import { buildLegalRagSystemPrompt } from '../src/lib/aiTutor';
@@ -91,7 +93,7 @@ describe('statuteVersion resolution & Trademark Law versioning', () => {
     const corpusRaw = JSON.parse(
       fs.readFileSync(path.resolve(process.cwd(), 'public/data/corpus.json'), 'utf8')
     );
-    expect(corpusRaw.version).toBe('2026.12.09-open-v1.0.1');
+    expect(corpusRaw.version).toBe('2026.12.09-open-v1.0.2');
     const teachingExamples = (corpusRaw.cases as Array<{ id: string; source: string; isTeachingExample?: boolean }>).filter(
       (c) => c.isTeachingExample
     );
@@ -149,5 +151,17 @@ describe('statuteVersion resolution & Trademark Law versioning', () => {
     );
     expect(directPrompt).toContain('效力状态强制提醒');
     expect(directPrompt).toContain('尚未施行');
+  });
+
+  it('resolves Civil Code effective date (2021-01-01) and distinguishes official homepage portals from deep links', () => {
+    expect(resolveCivilCodeStatus('2020-12-31').status).toBe('not_yet_effective');
+    expect(resolveCivilCodeStatus('2021-01-01').status).toBe('effective');
+    expect(resolveCivilCodeStatus('bad-date').status).toBe('unknown');
+
+    expect(isOfficialPortalHomepage('https://flk.npc.gov.cn/')).toBe(true);
+    expect(isOfficialPortalHomepage('https://flk.npc.gov.cn')).toBe(true);
+    expect(isOfficialPortalHomepage('https://flk.npc.gov.cn/index.html')).toBe(true);
+    expect(isOfficialPortalHomepage('https://flk.npc.gov.cn/detail2.html?ZmY4MDgxODE')).toBe(false);
+    expect(isOfficialPortalHomepage('https://www.court.gov.cn/fabu/xiangqing/419652.html')).toBe(false);
   });
 });

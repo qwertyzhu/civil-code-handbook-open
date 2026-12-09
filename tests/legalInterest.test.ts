@@ -269,4 +269,66 @@ describe('legalInterest pure calculator (fix-plan #4)', () => {
     expect(res.warnings.some((w) => w.includes('原本金并非永远等于'))).toBe(true);
     expect(res.copyKind).toBe('memo_only');
   });
+
+  it('rejects same-era inverted startDate vs benchmarkDate for loan_agreed, sale_unagreed, and overdue_date loan_unagreed', () => {
+    // 复审实测样例：10,000元、3% LPR、约定 15%、计息 2024-01-01~2024-12-31、成立日 2024-07-01
+    const invertedLoan = calculateLegalInterest({
+      scenario: 'loan_agreed',
+      principalYuan: '10000',
+      lprRatePct: '3',
+      agreedAnnualRatePct: '15',
+      lprBenchmarkDate: '2024-07-01',
+      startDate: '2024-01-01',
+      endDate: '2024-12-31',
+    });
+    expect(invertedLoan.status).toBe('invalid');
+    expect(invertedLoan.canCopy).toBe(false);
+    expect(invertedLoan.copyKind).toBe('memo_only');
+    expect(invertedLoan.interestYuan).toBeUndefined();
+    expect(invertedLoan.errorMessage).toContain('早于合同成立日');
+
+    // 买卖合同同周期逆序：违约日 2024-07-01 晚于计息起算日 2024-01-01
+    const invertedSale = calculateLegalInterest({
+      scenario: 'sale_unagreed',
+      salePeriod: 'post_2019_08_20',
+      principalYuan: '10000',
+      lprRatePct: '3',
+      lprBenchmarkDate: '2024-07-01',
+      startDate: '2024-01-01',
+      endDate: '2024-12-31',
+    });
+    expect(invertedSale.status).toBe('invalid');
+    expect(invertedSale.canCopy).toBe(false);
+    expect(invertedSale.interestLowYuan).toBeUndefined();
+    expect(invertedSale.errorMessage).toContain('早于违约行为发生日');
+
+    // 借贷未约定：默认「逾期还款基准日」口径拦截逆序
+    const invertedUnagreed = calculateLegalInterest({
+      scenario: 'loan_unagreed',
+      loanUnagreedStage: 'overdue_after_due',
+      principalYuan: '10000',
+      lprRatePct: '3',
+      lprBenchmarkDate: '2024-07-01',
+      startDate: '2024-01-01',
+      endDate: '2024-12-31',
+    });
+    expect(invertedUnagreed.status).toBe('invalid');
+    expect(invertedUnagreed.canCopy).toBe(false);
+    expect(invertedUnagreed.errorMessage).toContain('起诉/参照时点');
+
+    // 借贷未约定：切换为「起诉/参照时点」口径时允许起诉日晚于逾期起算日（如 1 月逾期、7 月起诉）
+    const filingDateUnagreed = calculateLegalInterest({
+      scenario: 'loan_unagreed',
+      loanUnagreedStage: 'overdue_after_due',
+      loanUnagreedBenchmarkKind: 'filing_date',
+      principalYuan: '10000',
+      lprRatePct: '3',
+      lprBenchmarkDate: '2024-07-01',
+      startDate: '2024-01-01',
+      endDate: '2024-12-31',
+    });
+    expect(filingDateUnagreed.status).toBe('ok');
+    expect(filingDateUnagreed.copyKind).toBe('memo_only');
+    expect(filingDateUnagreed.warnings.some((w) => w.includes('起诉/参照时点'))).toBe(true);
+  });
 });

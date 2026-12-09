@@ -159,6 +159,7 @@ export const App: React.FC = () => {
   const todayIso = useMemo(() => getLocalTodayIso(), []);
   // 全局效力查询基准日：贯穿法规库、同屏对照、全局检索(⌘K)与 AI 助教，不代表个案当然适用
   const [asOfDate, setAsOfDate] = useState<string>(() => getLocalTodayIso());
+  const [focusCaseRequest, setFocusCaseRequest] = useState<{ id: string; caseId: string } | null>(null);
   const isMac = useMemo(() => isApplePlatform(), []);
 
   useEffect(() => {
@@ -198,7 +199,7 @@ export const App: React.FC = () => {
   // 1. 加载离线优先法典与司法解释全量数据包（附带版本指纹防止旧版缓存冲突）
   useEffect(() => {
     if (corpus) return;
-    fetch('./data/corpus.json?v=20261209-open-v101')
+    fetch('./data/corpus.json?v=20261209-open-v102')
       .then((r) => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         return r.json();
@@ -1264,6 +1265,21 @@ export const App: React.FC = () => {
           </div>
         </div>
 
+        {asOfDate !== todayIso && (
+          <div className="md:hidden bg-amber-100 border-t border-amber-300/80 text-amber-950 px-3 py-1.5 text-[11px] font-medium flex items-center justify-between gap-2">
+            <span className="truncate tabular-nums">
+              效力基准日：<strong>{asOfDate}</strong>（仅供版本筛选）
+            </span>
+            <button
+              type="button"
+              onClick={() => setAsOfDate(todayIso)}
+              className="px-2 py-0.5 rounded bg-amber-900 text-white font-semibold shrink-0"
+            >
+              恢复今日
+            </button>
+          </div>
+        )}
+
         {localSaveFailed && (
           <div role="alert" className="bg-amber-400 text-slate-950 px-4 py-2 text-xs font-medium">
             本地保存失败，请先不要关闭页面。
@@ -1362,6 +1378,7 @@ export const App: React.FC = () => {
               highlights={allActiveHighlights}
               cartKeys={cartKeys}
               quoteInject={quoteInject}
+              focusCaseRequest={focusCaseRequest}
               activeRoute={activeRoute}
               historyBackArticleNo={
                 articleHistory.length > 0
@@ -1562,9 +1579,12 @@ export const App: React.FC = () => {
         companionItemsById={companionItemsById}
         allActiveNotes={allActiveNotes}
         onClose={() => setAiDrawerOpen(false)}
-        onJumpCivilArticle={(no) => {
+        onJumpCivilArticle={(no, caseId) => {
           setAiDrawerOpen(false);
           navigateToArticle(no, true);
+          if (caseId) {
+            setFocusCaseRequest({ id: `${caseId}-${Date.now()}`, caseId });
+          }
         }}
         onOpenCompanionDoc={(docId, itemId) => {
           setAiDrawerOpen(false);

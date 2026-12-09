@@ -53,7 +53,7 @@ import {
   renderStatuteSentence,
 } from '../lib/formatText';
 import { getOldLawMappingsForCivilArticle } from '../lib/oldLawMap';
-import { resolveStatuteStatus } from '../lib/statuteVersion';
+import { isOfficialPortalHomepage, resolveStatuteStatus } from '../lib/statuteVersion';
 
 interface ArticleStudyPaneProps {
   article: StatuteArticle;
@@ -67,6 +67,7 @@ interface ArticleStudyPaneProps {
   highlights: StatuteHighlightRecord[];
   cartKeys: Set<string>;
   quoteInject?: { id: string; quote: string } | null;
+  focusCaseRequest?: { id: string; caseId: string } | null;
   activeRoute: ThematicRoute | null;
   historyBackArticleNo: number | null;
   onSelectArticle: (articleNo: number, pushHistory?: boolean) => void;
@@ -141,6 +142,7 @@ export const ArticleStudyPane: React.FC<ArticleStudyPaneProps> = ({
   highlights,
   cartKeys,
   quoteInject,
+  focusCaseRequest,
   activeRoute,
   historyBackArticleNo,
   onSelectArticle,
@@ -164,12 +166,14 @@ export const ArticleStudyPane: React.FC<ArticleStudyPaneProps> = ({
   const [noteContent, setNoteContent] = useState('');
   const [noteSourceUrl, setNoteSourceUrl] = useState('');
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [noteEditorOpen, setNoteEditorOpen] = useState(false);
   const [showCardModal, setShowCardModal] = useState(false);
   const [cardFront, setCardFront] = useState('');
   const [cardBack, setCardBack] = useState('');
   const [cardCreatedToast, setCardCreatedToast] = useState(false);
   const [verifyToast, setVerifyToast] = useState<string | null>(null);
   const [expandedCaseId, setExpandedCaseId] = useState<string | null>(null);
+  const [highlightedCaseId, setHighlightedCaseId] = useState<string | null>(null);
   const [highlightSignals, setHighlightSignals] = useState(true);
   const [clozeMode, setClozeMode] = useState(false);
   const [revealedBlanks, setRevealedBlanks] = useState<Record<string, boolean>>({});
@@ -195,17 +199,42 @@ export const ArticleStudyPane: React.FC<ArticleStudyPaneProps> = ({
   // 切换条文时自动重置局部编辑态与展开态，防止误将旧条文编辑中的笔记保存到新条文下
   useEffect(() => {
     setEditingNoteId(null);
+    setNoteEditorOpen(false);
     setNoteTitle('');
     setNoteContent('');
     setNoteSourceUrl('');
     setShowAllInterps(false);
-    setExpandedCaseId(null);
+    setExpandedCaseId(
+      focusCaseRequest && article.cases.some((c) => c.id === focusCaseRequest.caseId)
+        ? focusCaseRequest.caseId
+        : null
+    );
     setRevealedBlanks({});
     setImmersiveGuideRevealed(false);
   }, [article.articleNo]);
 
+  // 响应来自 AI 引证按钮的具体案例定位请求：展开全文并滚动高亮对应案例卡片
+  useEffect(() => {
+    if (!focusCaseRequest?.caseId) return;
+    if (!article.cases.some((c) => c.id === focusCaseRequest.caseId)) return;
+    const targetId = focusCaseRequest.caseId;
+    setExpandedCaseId(targetId);
+    setHighlightedCaseId(targetId);
+    const scrollTimer = setTimeout(() => {
+      document.getElementById(`case-${targetId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 80);
+    const clearTimer = setTimeout(() => {
+      setHighlightedCaseId((curr) => (curr === targetId ? null : curr));
+    }, 2400);
+    return () => {
+      clearTimeout(scrollTimer);
+      clearTimeout(clearTimer);
+    };
+  }, [focusCaseRequest?.id, article.articleNo]);
+
   useEffect(() => {
     if (!quoteInject?.quote) return;
+    setNoteEditorOpen(true);
     setNoteContent((prev) =>
       prev.trim() ? `${prev}\n> 「${quoteInject.quote}」\n` : `> 「${quoteInject.quote}」\n`
     );
@@ -338,6 +367,7 @@ export const ArticleStudyPane: React.FC<ArticleStudyPaneProps> = ({
     setNoteContent('');
     setNoteSourceUrl('');
     setEditingNoteId(null);
+    setNoteEditorOpen(false);
   };
 
   return (
@@ -1127,7 +1157,8 @@ export const ArticleStudyPane: React.FC<ArticleStudyPaneProps> = ({
                             }
                             className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded bg-white hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[11px] font-medium transition"
                           >
-                            <ExternalLink className="w-3 h-3" /> 官方原文↗
+                            <ExternalLink className="w-3 h-3" />{' '}
+                            {isOfficialPortalHomepage(ji.officialUrl) ? '官网检索入口↗' : '官方原文↗'}
                           </button>
                         )}
                         <button
@@ -1325,14 +1356,103 @@ export const ArticleStudyPane: React.FC<ArticleStudyPaneProps> = ({
         </div>
       </div>
 
-      {/* 右侧辅助栏：挂接权威案例要旨 + 个人办案双链笔记编辑器 */}
-      <div className="xl:col-span-4 space-y-5">
+      {/* 右侧辅助栏：快速研习入口 + 权威案例要旨 + 可折叠个人双链笔记 */}
+      <div className="xl:col-span-4 space-y-4">
+        {/* 快速研习入口：优先提供一键对读关联司解与本条即测动作 */}
+        <div className="rounded-2xl bg-white border border-slate-200/90 shadow-xs p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <Sparkles className="w-4 h-4 text-amber-600" />
+              <h3 className="font-bold text-slate-900 text-sm">快速研习入口</h3>
+            </div>
+            <span className="text-[11px] text-slate-400">对读 · 自测</span>
+          </div>
+
+          {resolvedInterps.length > 0 ? (
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-semibold text-slate-500">一键同屏对读关联司解</div>
+              {resolvedInterps.slice(0, 2).map((ji) => (
+                <button
+                  key={ji.id}
+                  type="button"
+                  onClick={() => onOpenSplitCompanion(ji.docId, ji.id)}
+                  className="w-full text-left rounded-xl border border-slate-200 hover:border-amber-400 bg-slate-50/70 hover:bg-amber-50/60 px-3 py-2 text-xs transition flex items-start justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="font-semibold text-slate-900 truncate">
+                      《{ji.shortTitle}》{ji.articleLabel}
+                    </div>
+                    <div className="text-[11px] text-slate-600 line-clamp-1 mt-0.5">
+                      {ji.content}
+                    </div>
+                  </div>
+                  <Columns2 className="w-3.5 h-3.5 text-indigo-600 shrink-0 mt-0.5" />
+                </button>
+              ))}
+            </div>
+          ) : chapterCompanionDocs.length > 0 ? (
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-semibold text-slate-500">同屏对照本章配套法规</div>
+              <div className="flex flex-wrap gap-1.5">
+                {chapterCompanionDocs.slice(0, 2).map((doc) => (
+                  <button
+                    key={doc.docId}
+                    type="button"
+                    onClick={() => onOpenSplitCompanion(doc.docId)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 hover:border-amber-400 bg-slate-50 hover:bg-amber-50 text-xs font-medium text-slate-800 transition"
+                  >
+                    <Columns2 className="w-3.5 h-3.5 text-indigo-600" />
+                    《{doc.shortTitle}》
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          <div className="rounded-xl bg-amber-50/50 border border-amber-200/70 p-2.5 space-y-2">
+            <div className="text-[11px] font-semibold text-amber-950 flex items-center gap-1">
+              <Brain className="w-3.5 h-3.5 text-amber-700" />
+              一题即测：能否脱稿复述第{article.articleNo}条【{article.summaryTitle}】的要件与例外？
+            </div>
+            <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+              <button
+                type="button"
+                onClick={() => {
+                  setClozeMode((v) => !v);
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className={`px-2.5 py-1 rounded-lg border font-semibold transition ${
+                  clozeMode
+                    ? 'bg-slate-900 border-slate-900 text-amber-300'
+                    : 'bg-white border-amber-300 text-amber-950 hover:bg-amber-100'
+                }`}
+              >
+                {clozeMode ? '退出挖空自测' : '挖空自测本条'}
+              </button>
+              <button
+                type="button"
+                onClick={handleOpenQuickCard}
+                className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 font-medium transition"
+              >
+                生成复习卡
+              </button>
+              <button
+                type="button"
+                onClick={() => onAskAiArticle(article)}
+                className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-amber-50 text-slate-700 font-medium transition"
+              >
+                AI 拆解
+              </button>
+            </div>
+          </div>
+        </div>
+
         {/* 权威案例挂接卡 */}
         <div
           id="sec-cases"
-          className="scroll-mt-18 rounded-2xl bg-white border border-slate-200/90 shadow-xs p-4 sm:p-5"
+          className="scroll-mt-18 rounded-2xl bg-white border border-slate-200/90 shadow-xs p-4"
         >
-          <div className="flex items-center justify-between mb-3">
+          <div className={`flex items-center justify-between ${detailedCases.length > 0 ? 'mb-3' : 'mb-1'}`}>
             <div className="flex items-center gap-2">
               <BookOpen className="w-4 h-4 text-amber-600" />
               <h3 className="font-bold text-slate-900 text-sm">关联指导案例 / 典型案例要旨</h3>
@@ -1341,22 +1461,24 @@ export const ArticleStudyPane: React.FC<ArticleStudyPaneProps> = ({
           </div>
 
           {detailedCases.length === 0 ? (
-            <p className="text-xs text-slate-400 leading-relaxed">
-              本条暂未挂接内置典型案例。你在办案中检索到高价值入库参考案例或公报案例时，可在下方笔记区选择「类案纪要」随时沉淀挂接。
+            <p className="text-[11px] text-slate-400">
+              本条暂无内置案例，可在下方「写笔记」中以「类案纪要」补充沉淀。
             </p>
           ) : (
             <div className="space-y-2.5">
               {detailedCases.map((c) => {
                 const isExp = expandedCaseId === c.id;
+                const isHighlighted = highlightedCaseId === c.id;
                 const isExample = Boolean(c.isTeachingExample || c.source.includes('教学示例'));
                 return (
                   <div
+                    id={`case-${c.id}`}
                     key={c.id}
-                    className={`rounded-xl border p-3 text-xs space-y-1.5 ${
+                    className={`scroll-mt-20 rounded-xl border p-3 text-xs space-y-1.5 transition ${
                       isExample
                         ? 'border-slate-300/80 bg-slate-50/70'
                         : 'border-amber-200/70 bg-amber-50/35'
-                    }`}
+                    } ${isHighlighted ? 'ring-2 ring-amber-500 shadow-sm' : ''}`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span
@@ -1454,20 +1576,48 @@ export const ArticleStudyPane: React.FC<ArticleStudyPaneProps> = ({
           )}
         </div>
 
-        {/* 个人实务办案双链笔记区 */}
+        {/* 个人实务办案双链笔记区（默认折叠表单，按需展开；已存笔记直接展示） */}
         <div
           id="sec-notes"
-          className="scroll-mt-18 rounded-2xl bg-white border border-slate-200/90 shadow-xs p-4 sm:p-5"
+          className="scroll-mt-18 rounded-2xl bg-white border border-slate-200/90 shadow-xs p-4"
         >
-          <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <PenLine className="w-4 h-4 text-emerald-600" />
-              <h3 className="font-bold text-slate-900 text-sm">个人办案与审查双链笔记</h3>
+              <h3 className="font-bold text-slate-900 text-sm">
+                个人双链笔记
+                {notes.length > 0 && (
+                  <span className="ml-1.5 text-xs font-normal text-slate-400">({notes.length})</span>
+                )}
+              </h3>
             </div>
-            <span className="text-[11px] text-slate-400">支持 [[585]] 双链引用</span>
+            <button
+              type="button"
+              onClick={() => {
+                if (noteEditorOpen && !editingNoteId) {
+                  setNoteEditorOpen(false);
+                } else {
+                  setNoteEditorOpen(true);
+                  setTimeout(() => noteInputRef.current?.focus(), 40);
+                }
+              }}
+              aria-expanded={noteEditorOpen || Boolean(editingNoteId)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold transition"
+            >
+              {noteEditorOpen && !editingNoteId ? (
+                <>
+                  <ChevronUp className="w-3.5 h-3.5" /> 收起编辑
+                </>
+              ) : (
+                <>
+                  <Plus className="w-3.5 h-3.5" /> 写笔记
+                </>
+              )}
+            </button>
           </div>
 
-          <form onSubmit={submitNote} className="space-y-2.5">
+          {(noteEditorOpen || Boolean(editingNoteId)) && (
+          <form onSubmit={submitNote} className="space-y-2.5 mt-3 pt-3 border-t border-slate-100">
             <div className="flex gap-1.5 flex-wrap">
               {(
                 ['诉讼要件/代理词', '非诉审查红线', '类案纪要', '理论札记'] as NoteCategory[]
@@ -1517,6 +1667,7 @@ export const ArticleStudyPane: React.FC<ArticleStudyPaneProps> = ({
                   type="button"
                   onClick={() => {
                     setEditingNoteId(null);
+                    setNoteEditorOpen(false);
                     setNoteTitle('');
                     setNoteContent('');
                     setNoteSourceUrl('');
@@ -1526,7 +1677,7 @@ export const ArticleStudyPane: React.FC<ArticleStudyPaneProps> = ({
                   取消编辑
                 </button>
               ) : (
-                <span className="text-[11px] text-slate-400">保存即自动跨端同步</span>
+                <span className="text-[11px] text-slate-400">支持 [[585]] 双链引用 · 本地优先保存</span>
               )}
               <button
                 type="submit"
@@ -1537,6 +1688,7 @@ export const ArticleStudyPane: React.FC<ArticleStudyPaneProps> = ({
               </button>
             </div>
           </form>
+          )}
 
           {/* 当前法条已存笔记列表 */}
           {notes.length > 0 && (
@@ -1554,10 +1706,12 @@ export const ArticleStudyPane: React.FC<ArticleStudyPaneProps> = ({
                       <button
                         onClick={() => {
                           setEditingNoteId(n.id);
+                          setNoteEditorOpen(true);
                           setNoteCategory(n.category);
                           setNoteTitle(n.title);
                           setNoteContent(n.content);
                           setNoteSourceUrl(n.sourceUrl || '');
+                          setTimeout(() => noteInputRef.current?.focus(), 40);
                         }}
                         className="hover:text-slate-800"
                       >

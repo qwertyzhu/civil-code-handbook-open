@@ -7,6 +7,7 @@ import { isStaticHostingWithoutExplicitHub, hubFetch, type HubConnection } from 
 import { getLocalTodayIso } from './legalDeadline';
 import {
   isExcludedFromDefaultAiMount,
+  resolveCivilCodeStatus,
   resolveStatuteStatus,
   type StatuteEffectiveStatus,
 } from './statuteVersion';
@@ -482,14 +483,33 @@ export interface ChatTurn {
   providerHost?: string;
   /** 发送该轮次时的标准化目标地址 key，防跨目的地复用历史 */
   destinationKey?: string;
+  /** 发送该轮次时的全局效力查询基准日 YYYY-MM-DD，防跨基准日复用历史 */
+  asOfDate?: string;
   /** 本轮实际注入提示词的结构化证据清单，仅允许据此渲染可点击依据链接 */
   evidence?: AiEvidenceItem[];
+}
+
+export function normalizeNoteIdSet(noteIds?: readonly string[]): string[] {
+  if (!Array.isArray(noteIds) || noteIds.length === 0) return [];
+  return Array.from(new Set(noteIds.map((id) => String(id).trim()).filter(Boolean))).sort();
+}
+
+export function buildNoteSetSignature(noteIds?: readonly string[]): string {
+  return normalizeNoteIdSet(noteIds).join(',');
+}
+
+export interface BuildAiSessionKeyOptions {
+  noteIds?: readonly string[];
+  asOfDate?: string;
+  /** 私密会话代次：关闭抽屉或主动退出私密模式后递增，避免重开时静默续用关闭前的旧授权历史 */
+  privateEpoch?: number;
 }
 
 export function buildAiSessionKey(
   target: AiContextTarget | null,
   config: Pick<AiTutorConfig, 'provider' | 'baseUrl'>,
-  privacyMode: AiSessionPrivacyMode
+  privacyMode: AiSessionPrivacyMode,
+  options?: BuildAiSessionKeyOptions
 ): string {
   const anchorKey = !target
     ? 'global'
@@ -497,19 +517,33 @@ export function buildAiSessionKey(
     ? `civil-${target.article.articleNo}`
     : `comp-${target.item.id}`;
   const destKey = normalizeAiDestinationKey(config.baseUrl, config.provider) || config.provider;
-  return `${anchorKey}::${destKey}::${privacyMode}`;
+  const noteSig = privacyMode === 'private' ? buildNoteSetSignature(options?.noteIds) : '';
+  const epochPart =
+    privacyMode === 'private' && typeof options?.privateEpoch === 'number' && options.privateEpoch > 0
+      ? `:e${options.privateEpoch}`
+      : '';
+  const privacyPart =
+    privacyMode === 'private'
+      ? `${noteSig ? `private:${noteSig}` : 'private'}${epochPart}`
+      : 'public';
+  const datePart = options?.asOfDate?.trim() ? `::asof=${options.asOfDate.trim()}` : '';
+  return `${anchorKey}::${destKey}::${privacyPart}${datePart}`;
 }
 
 /**
  * 发送前历史上下文过滤（纵深防御）：
- * 1. 公开会话严禁夹带任何含私密笔记的历史，且一旦历史中出现过私密轮次则整段断开（防后续轮次复述笔记泄露）；
- * 2. 目的地变更（destinationKey 不一致）自动断开历史，不将旧接口上下文带往新上游。
+ * 1. 目的地变更（destinationKey 不一致）自动断开历史，不将旧接口上下文带往新上游；
+ * 2. 效力基准日变更（asOfDate 不一致）自动断开历史，防止旧时点问答混入新基准日追问；
+ * 3. 公开会话严禁夹带任何含私密笔记的历史，一旦出现私密轮次整段断开；
+ * 4. 私密会话显式传入 allowedNoteIds 时，要求历史中每轮私密来源均为当前已授权笔记集合的子集（换选 A→B 时整段断开）。
  */
 export function selectOutboundHistory(
   turns: ChatTurn[],
   options: {
     privacyMode: AiSessionPrivacyMode;
     destinationKey: string;
+    allowedNoteIds?: readonly string[];
+    asOfDate?: string;
     maxTurns?: number;
   }
 ): ChatTurn[] {
@@ -520,11 +554,26 @@ export function selectOutboundHistory(
   );
   if (hasForeignDestination) return [];
 
+  const targetAsOf = options.asOfDate?.trim();
+  if (targetAsOf && turns.some((t) => t.asOfDate && t.asOfDate !== targetAsOf)) {
+    return [];
+  }
+
   if (options.privacyMode === 'public') {
     const tainted = turns.some(
       (t) => t.privacyMode === 'private' || (t.includedNoteIds?.length || 0) > 0
     );
     if (tainted) return [];
+  } else if (options.allowedNoteIds !== undefined) {
+    const allowedSet = new Set(normalizeNoteIdSet(options.allowedNoteIds));
+    const hasUnauthorizedTurn = turns.some((t) => {
+      const turnNoteIds = normalizeNoteIdSet(t.includedNoteIds);
+      if (turnNoteIds.length === 0) {
+        return t.privacyMode === 'private';
+      }
+      return turnNoteIds.some((id) => !allowedSet.has(id));
+    });
+    if (hasUnauthorizedTurn) return [];
   }
 
   return turns.slice(-maxTurns);
@@ -546,16 +595,24 @@ export function buildAiEvidence(
   let seq = 1;
   const nextId = () => `S${seq++}`;
 
+  const civilEff = resolveCivilCodeStatus(asOfDate);
+  const civilNonEffective = civilEff.status !== 'effective';
+
   if (target.kind === 'civil') {
     const art = target.article;
+    const civilWarningText = civilNonEffective
+      ? `【⚠️ 主法效力强制提醒（截至 ${asOfDate}）】《中华人民共和国民法典》当前状态为「${civilEff.badgeText}」。${civilEff.detailText} 回答时必须先明确提示「本条截至 ${asOfDate} 尚未施行，仅供现行条文对照，不作为当时当然适用依据」。`
+      : undefined;
     items.push({
       sourceId: nextId(),
       kind: 'civil',
-      label: `《中华人民共和国民法典》${art.articleLabel}（第${art.articleNo}条 · ${art.summaryTitle}）`,
+      label: civilNonEffective
+        ? `《中华人民共和国民法典》${art.articleLabel}（第${art.articleNo}条 · ${art.summaryTitle} · 效力：${civilEff.badgeText}）`
+        : `《中华人民共和国民法典》${art.articleLabel}（第${art.articleNo}条 · ${art.summaryTitle}）`,
       shortLabel: `民法典第${art.articleNo}条`,
       articleNo: art.articleNo,
-      effectiveStatus: 'effective',
-      effectiveBadge: '施行中',
+      effectiveStatus: civilEff.status,
+      effectiveBadge: civilEff.badgeText,
       asOfDate,
       text: art.fullText,
     });
@@ -648,16 +705,26 @@ export function buildAiEvidence(
       items,
       unverifiedStatusLabels: Array.from(new Set(unverifiedStatusLabels)),
       excludedNonEffectiveCount,
-      hasTargetNonEffectiveWarning: false,
+      hasTargetNonEffectiveWarning: civilNonEffective,
+      targetWarningText: civilWarningText,
     };
   }
 
   const item = target.item;
   const eff = resolveStatuteStatus(item, asOfDate);
-  const hasWarn = eff.status !== 'effective';
-  const targetWarningText = hasWarn
-    ? `【⚠️ 效力状态强制提醒（截至 ${asOfDate}）】本条所属版本当前状态为「${eff.badgeText}」。${eff.detailText} 回答时必须明确提示用户「不作为 ${asOfDate} 现行有效依据」，严禁直接当作现行法律适用！`
-    : undefined;
+  const hasWarn = eff.status !== 'effective' || (civilNonEffective && (item.linkedArticles?.length || 0) > 0);
+  const warningParts: string[] = [];
+  if (eff.status !== 'effective') {
+    warningParts.push(
+      `【⚠️ 效力状态强制提醒（截至 ${asOfDate}）】本条所属版本当前状态为「${eff.badgeText}」。${eff.detailText} 回答时必须明确提示用户「不作为 ${asOfDate} 现行有效依据」，严禁直接当作现行法律适用！`
+    );
+  }
+  if (civilNonEffective && (item.linkedArticles?.length || 0) > 0) {
+    warningParts.push(
+      `【⚠️ 关联《民法典》效力提醒（截至 ${asOfDate}）】下方反向关联的《民法典》条文状态为「${civilEff.badgeText}」，仅供对照阅读，不得作为 ${asOfDate} 当时当然适用依据。`
+    );
+  }
+  const targetWarningText = warningParts.length > 0 ? warningParts.join('\n') : undefined;
 
   items.push({
     sourceId: nextId(),
@@ -681,11 +748,13 @@ export function buildAiEvidence(
     items.push({
       sourceId: nextId(),
       kind: 'civil',
-      label: `《民法典》第${no}条【${cArt.summaryTitle}】`,
+      label: civilNonEffective
+        ? `《民法典》第${no}条【${cArt.summaryTitle}】（效力：${civilEff.badgeText}）`
+        : `《民法典》第${no}条【${cArt.summaryTitle}】`,
       shortLabel: `民法典第${no}条`,
       articleNo: no,
-      effectiveStatus: 'effective',
-      effectiveBadge: '施行中',
+      effectiveStatus: civilEff.status,
+      effectiveBadge: civilEff.badgeText,
       asOfDate,
       text: cArt.fullText,
     });
@@ -778,6 +847,54 @@ export function parseAiCitationSegments(
     segments.push({ type: 'text', text: part });
   }
   return segments;
+}
+
+export interface AiCitationSummary {
+  status: 'grounded' | 'mixed' | 'unverified_only' | 'no_citations';
+  verifiedCount: number;
+  unverifiedCount: number;
+  verifiedSourceIds: string[];
+  unverifiedLabels: string[];
+}
+
+/**
+ * 汇总整条 AI 回复中的可核验引用标记状态，明确区分「法源标记已定位」、
+ * 「含未挂载/越界标记」与「未使用可定位引用标记（未自动核验）」。
+ */
+export function summarizeAiCitations(
+  content: string,
+  evidence: AiEvidenceItem[] = []
+): AiCitationSummary {
+  const verifiedSourceIds = new Set<string>();
+  const unverifiedLabels = new Set<string>();
+  let verifiedCount = 0;
+  let unverifiedCount = 0;
+
+  for (const line of String(content || '').split('\n')) {
+    const segs = parseAiCitationSegments(line, evidence);
+    for (const seg of segs) {
+      if (seg.type === 'verified') {
+        verifiedCount += 1;
+        verifiedSourceIds.add(seg.evidence.sourceId);
+      } else if (seg.type === 'unverified') {
+        unverifiedCount += 1;
+        unverifiedLabels.add(seg.displayText);
+      }
+    }
+  }
+
+  let status: AiCitationSummary['status'] = 'no_citations';
+  if (verifiedCount > 0 && unverifiedCount === 0) status = 'grounded';
+  else if (verifiedCount > 0 && unverifiedCount > 0) status = 'mixed';
+  else if (unverifiedCount > 0) status = 'unverified_only';
+
+  return {
+    status,
+    verifiedCount,
+    unverifiedCount,
+    verifiedSourceIds: Array.from(verifiedSourceIds),
+    unverifiedLabels: Array.from(unverifiedLabels),
+  };
 }
 
 export function normalizeQuoteForMatch(text: string): string {
@@ -973,10 +1090,22 @@ export async function streamLegalAiAnswer(params: {
   userQuestion: string;
   signal: AbortSignal;
   privacyMode?: AiSessionPrivacyMode;
+  allowedNoteIds?: readonly string[];
+  asOfDate?: string;
   onDelta: (delta: string, thinkingDelta: string) => void;
 }): Promise<void> {
-  const { hub, config, systemPrompt, history, userQuestion, signal, privacyMode = 'public', onDelta } =
-    params;
+  const {
+    hub,
+    config,
+    systemPrompt,
+    history,
+    userQuestion,
+    signal,
+    privacyMode = 'public',
+    allowedNoteIds,
+    asOfDate,
+    onDelta,
+  } = params;
 
   const keyCheck = resolveEffectiveClientApiKey(config);
   if (keyCheck.mismatch) {
@@ -988,6 +1117,8 @@ export async function streamLegalAiAnswer(params: {
   const safeHistory = selectOutboundHistory(history, {
     privacyMode,
     destinationKey: keyCheck.destinationKey,
+    allowedNoteIds,
+    asOfDate,
     maxTurns: 8,
   });
 

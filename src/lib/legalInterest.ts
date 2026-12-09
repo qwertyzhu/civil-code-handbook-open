@@ -14,6 +14,10 @@ export type InterestScenario =
 
 export type SalePeriodMode = 'post_2019_08_20' | 'pre_2019_08_20';
 export type LoanUnagreedStage = 'overdue_after_due' | 'within_term_natural';
+export type LoanUnagreedBenchmarkKind = 'overdue_date' | 'filing_date';
+
+const LPR_REFORM_DATE = parseIsoDate('2019-08-20')!;
+const PRIVATE_LOAN_NEW_RULE_DATE = parseIsoDate('2020-08-20')!;
 
 export interface InterestCalculationInput {
   scenario: InterestScenario;
@@ -33,6 +37,8 @@ export interface InterestCalculationInput {
   salePeriod?: SalePeriodMode;
   /** 民间借贷未约定利率阶段 */
   loanUnagreedStage?: LoanUnagreedStage;
+  /** 民间借贷未约定利率逾期阶段基准日口径：overdue_date=逾期还款日（默认，不得晚于起息日），filing_date=起诉/参照时点 */
+  loanUnagreedBenchmarkKind?: LoanUnagreedBenchmarkKind;
   /** 判决迟延履行：是否已核对裁判主文独立确定执行基数 */
   execBaseConfirmed?: boolean;
   /** 判决迟延履行：可选补充基数说明 */
@@ -167,7 +173,7 @@ export const INTEREST_SCENARIO_META: Record<
       '《民间借贷规定》第24条（借期内无约定）',
       '《民间借贷规定》第28条第2款（既未约定借期内也未约定逾期利率：参照当时1年期 LPR）',
     ],
-    benchmarkPrompt: '逾期/起诉基准日（核对当时1年期 LPR）',
+    benchmarkPrompt: '逾期还款基准日（核对当时1年期 LPR）',
   },
   judgment_delay: {
     title: '生效判决迟延履行加倍部分债务利息（日万分之1.75）',
@@ -179,6 +185,79 @@ export const INTEREST_SCENARIO_META: Record<
     benchmarkPrompt: '判决指定履行期限届满次日',
   },
 };
+
+function buildPre2020LoanTransitionalResult(params: {
+  scenario: 'loan_agreed' | 'loan_unagreed';
+  principal: number;
+  days: number;
+  startDate: string;
+  endDate: string;
+  benchDate: string;
+  agreedAnnualRatePct?: number;
+  commonAssumptions: string[];
+  legalBasis: string[];
+}): InterestCalculationResult {
+  const {
+    scenario,
+    principal,
+    days,
+    startDate,
+    endDate,
+    benchDate,
+    agreedAnnualRatePct,
+    commonAssumptions,
+    legalBasis,
+  } = params;
+  const spansBoundary = compareCalendarDates(parseIsoDate(endDate)!, PRIVATE_LOAN_NEW_RULE_DATE) >= 0;
+  const dateRef = benchDate
+    ? `合同成立日/基准日（${benchDate}）`
+    : `计息起算日（${startDate}）`;
+  const agreedLine =
+    scenario === 'loan_agreed' && agreedAnnualRatePct !== undefined
+      ? `合同约定年利率：${agreedAnnualRatePct}%。\n`
+      : '';
+  const unagreedTip =
+    scenario === 'loan_unagreed'
+      ? '对于既未约定借期内利率也未约定逾期利率的旧案，2020-08-19 前通常需结合2015年版司法解释第29条（如年利率6%参照规则）核验，2020-08-20 后再按当时1年期 LPR 核验。\n'
+      : '若一审于2020年8月20日之后新受理，当事人请求适用当时司法解释计算自合同成立至2020年8月19日利息部分的，人民法院应予支持；自2020年8月20日至借款返还之日的利息部分，适用「起诉时」1年期 LPR 四倍上限（而非合同成立时 LPR）。\n';
+  const memo = `【民间借贷旧案新旧司法解释衔接核实说明（未生成确定诉请）】\n依据：《最高法审理民间借贷案件适用法律若干问题的规定（2020第二次修正）》第31条。\n本金：人民币 ${fmtMoney(principal)} 元；期间：${startDate} 至 ${endDate}（共 ${days} 天）。\n${agreedLine}核实原因：所填${dateRef}早于 2020-08-20，缺少「一审法院受理日期」及分段参数，本工具不直接套用现行单一 LPR 标准生成确定金额或起诉状诉请。\n${unagreedTip}若一审受理日期本身亦早于 2020-08-20，请另行核对当时适用的司法解释标准。`;
+
+  return {
+    status: 'ok',
+    scenario,
+    canCopy: true,
+    copyKind: 'memo_only',
+    copyLabel: '复制旧案衔接核实说明',
+    principalYuan: principal,
+    days,
+    rate: {
+      kind: 'zero_or_verify',
+      ...(agreedAnnualRatePct !== undefined ? { agreedAnnualRatePct } : {}),
+      label: spansBoundary
+        ? '2020-08-20 前旧借贷跨期案 · 须核验一审受理日并分段计算'
+        : '2020-08-20 前旧借贷案 · 须依第31条核验一审受理日与旧规上限',
+    },
+    legalBasis: [
+      ...legalBasis,
+      '《民间借贷规定（2020第二次修正）》第31条（新旧司法解释时间效力与2020-08-20分段衔接规则）',
+    ],
+    benchmarkDesc: `${dateRef}早于 2020-08-20（缺一审受理日与分段核验，暂不输出单一 LPR 确定利率）`,
+    assumptions: [
+      ...commonAssumptions,
+      '依据《民间借贷规定》第31条第2款：2020-08-20 后新受理的一审案件且合同成立于 2020-08-20 前的，需区分 2020-08-19 前后分段计算。',
+      ...(spansBoundary
+        ? ['当前计息期间跨越 2020-08-20 分界日，请分别核算两段天数与对应上限。']
+        : []),
+    ],
+    warnings: [
+      '已拦截直接生成确定诉请或单一 4 倍/1 倍 LPR 金额：请先确认一审受理日期及是否请求分段适用当时司法解释。',
+      ...(benchDate && compareCalendarDates(parseIsoDate(benchDate)!, LPR_REFORM_DATE) < 0
+        ? ['注：2019-08-20 前尚未施行改革后 LPR 报价机制，切勿将近年 LPR 倒套至旧合同成立日。']
+        : []),
+    ],
+    copyText: memo,
+  };
+}
 
 export function calculateLegalInterest(
   input: InterestCalculationInput
@@ -268,82 +347,6 @@ export function calculateLegalInterest(
     };
   }
 
-const LPR_REFORM_DATE = parseIsoDate('2019-08-20')!;
-const PRIVATE_LOAN_NEW_RULE_DATE = parseIsoDate('2020-08-20')!;
-
-function buildPre2020LoanTransitionalResult(params: {
-  scenario: 'loan_agreed' | 'loan_unagreed';
-  principal: number;
-  days: number;
-  startDate: string;
-  endDate: string;
-  benchDate: string;
-  agreedAnnualRatePct?: number;
-  commonAssumptions: string[];
-  legalBasis: string[];
-}): InterestCalculationResult {
-  const {
-    scenario,
-    principal,
-    days,
-    startDate,
-    endDate,
-    benchDate,
-    agreedAnnualRatePct,
-    commonAssumptions,
-    legalBasis,
-  } = params;
-  const spansBoundary = compareCalendarDates(parseIsoDate(endDate)!, PRIVATE_LOAN_NEW_RULE_DATE) >= 0;
-  const dateRef = benchDate
-    ? `合同成立日/基准日（${benchDate}）`
-    : `计息起算日（${startDate}）`;
-  const agreedLine =
-    scenario === 'loan_agreed' && agreedAnnualRatePct !== undefined
-      ? `合同约定年利率：${agreedAnnualRatePct}%。\n`
-      : '';
-  const unagreedTip =
-    scenario === 'loan_unagreed'
-      ? '对于既未约定借期内利率也未约定逾期利率的旧案，2020-08-19 前通常需结合2015年版司法解释第29条（如年利率6%参照规则）核验，2020-08-20 后再按当时1年期 LPR 核验。\n'
-      : '若一审于2020年8月20日之后新受理，当事人请求适用当时司法解释计算自合同成立至2020年8月19日利息部分的，人民法院应予支持；自2020年8月20日至借款返还之日的利息部分，适用「起诉时」1年期 LPR 四倍上限（而非合同成立时 LPR）。\n';
-  const memo = `【民间借贷旧案新旧司法解释衔接核实说明（未生成确定诉请）】\n依据：《最高法审理民间借贷案件适用法律若干问题的规定（2020第二次修正）》第31条。\n本金：人民币 ${fmtMoney(principal)} 元；期间：${startDate} 至 ${endDate}（共 ${days} 天）。\n${agreedLine}核实原因：所填${dateRef}早于 2020-08-20，缺少「一审法院受理日期」及分段参数，本工具不直接套用现行单一 LPR 标准生成确定金额或起诉状诉请。\n${unagreedTip}若一审受理日期本身亦早于 2020-08-20，请另行核对当时适用的司法解释标准。`;
-
-  return {
-    status: 'ok',
-    scenario,
-    canCopy: true,
-    copyKind: 'memo_only',
-    copyLabel: '复制旧案衔接核实说明',
-    principalYuan: principal,
-    days,
-    rate: {
-      kind: 'zero_or_verify',
-      ...(agreedAnnualRatePct !== undefined ? { agreedAnnualRatePct } : {}),
-      label: spansBoundary
-        ? '2020-08-20 前旧借贷跨期案 · 须核验一审受理日并分段计算'
-        : '2020-08-20 前旧借贷案 · 须依第31条核验一审受理日与旧规上限',
-    },
-    legalBasis: [
-      ...legalBasis,
-      '《民间借贷规定（2020第二次修正）》第31条（新旧司法解释时间效力与2020-08-20分段衔接规则）',
-    ],
-    benchmarkDesc: `${dateRef}早于 2020-08-20（缺一审受理日与分段核验，暂不输出单一 LPR 确定利率）`,
-    assumptions: [
-      ...commonAssumptions,
-      '依据《民间借贷规定》第31条第2款：2020-08-20 后新受理的一审案件且合同成立于 2020-08-20 前的，需区分 2020-08-19 前后分段计算。',
-      ...(spansBoundary
-        ? ['当前计息期间跨越 2020-08-20 分界日，请分别核算两段天数与对应上限。']
-        : []),
-    ],
-    warnings: [
-      '已拦截直接生成确定诉请或单一 4 倍/1 倍 LPR 金额：请先确认一审受理日期及是否请求分段适用当时司法解释。',
-      ...(benchDate && compareCalendarDates(parseIsoDate(benchDate)!, LPR_REFORM_DATE) < 0
-        ? ['注：2019-08-20 前尚未施行改革后 LPR 报价机制，切勿将近年 LPR 倒套至旧合同成立日。']
-        : []),
-    ],
-    copyText: memo,
-  };
-}
-
   // ==================== 场景 2：买卖合同未约定（1.3–1.5× LPR 区间） ====================
   if (input.scenario === 'sale_unagreed') {
     const period = input.salePeriod || 'post_2019_08_20';
@@ -351,6 +354,14 @@ function buildPre2020LoanTransitionalResult(params: {
     const parsedBench = benchDate ? parseIsoDate(benchDate) : null;
     if (benchDate && !parsedBench) {
       return failResult(input.scenario, 'invalid', '违约基准日不是有效的公历日期。', meta.legalBasis);
+    }
+    if (parsedBench && compareCalendarDates(start, parsedBench) < 0) {
+      return failResult(
+        input.scenario,
+        'invalid',
+        `日期顺序矛盾：计息起算日（${input.startDate}）早于违约行为发生日（${benchDate}），逾期付款违约金/利息不应早于违约发生日起算，请核对更正后再测算。`,
+        meta.legalBasis
+      );
     }
     const startBeforeLpr = compareCalendarDates(start, LPR_REFORM_DATE) < 0;
     const benchBeforeLpr = parsedBench ? compareCalendarDates(parsedBench, LPR_REFORM_DATE) < 0 : false;
@@ -491,11 +502,11 @@ function buildPre2020LoanTransitionalResult(params: {
     const benchBeforeNewLoanRule = parsedBench
       ? compareCalendarDates(parsedBench, PRIVATE_LOAN_NEW_RULE_DATE) < 0
       : false;
-    if (parsedBench && !benchBeforeNewLoanRule && startBeforeNewLoanRule) {
+    if (parsedBench && compareCalendarDates(start, parsedBench) < 0) {
       return failResult(
         input.scenario,
         'invalid',
-        `日期矛盾：计息起算日（${input.startDate}）早于 2020-08-20，但合同成立日（${benchDate}）在 2020-08-20 及之后，请核对两项日期后再测算。`,
+        `日期顺序矛盾：计息起算日（${input.startDate}）早于合同成立日（${benchDate}），已禁止生成金额与起诉状诉请。请核对是否填反；若系事后补签借条/债权确认追认此前借期利息，请改按实际借款成立或交付日填写并核对对应期次 LPR。`,
         meta.legalBasis
       );
     }
@@ -633,13 +644,34 @@ function buildPre2020LoanTransitionalResult(params: {
       };
     }
 
+    const benchmarkKind: LoanUnagreedBenchmarkKind =
+      input.loanUnagreedBenchmarkKind || 'overdue_date';
+    const benchmarkKindLabel =
+      benchmarkKind === 'filing_date' ? '起诉/参照时点' : '逾期还款基准日';
     const benchDate = input.lprBenchmarkDate?.trim() || '';
     const parsedBench = benchDate ? parseIsoDate(benchDate) : null;
     if (benchDate && !parsedBench) {
-      return failResult(input.scenario, 'invalid', '基准日不是有效的公历日期。', meta.legalBasis);
+      return failResult(
+        input.scenario,
+        'invalid',
+        `${benchmarkKindLabel}不是有效的公历日期。`,
+        meta.legalBasis
+      );
     }
     if (parsedLpr.kind === 'invalid') {
       return failResult(input.scenario, 'invalid', `1年期 LPR 数值不合法：${parsedLpr.reason}。`, meta.legalBasis);
+    }
+    if (
+      benchmarkKind === 'overdue_date' &&
+      parsedBench &&
+      compareCalendarDates(start, parsedBench) < 0
+    ) {
+      return failResult(
+        input.scenario,
+        'invalid',
+        `日期顺序矛盾：逾期计息起算日（${input.startDate}）早于逾期还款基准日（${benchDate}），已禁止生成结果。若该日期为起诉日，请先将基准日口径切换为「起诉/参照时点」。`,
+        meta.legalBasis
+      );
     }
     const startBeforeNewLoanRule = compareCalendarDates(start, PRIVATE_LOAN_NEW_RULE_DATE) < 0;
     const benchBeforeNewLoanRule = parsedBench
@@ -661,7 +693,7 @@ function buildPre2020LoanTransitionalResult(params: {
       return failResult(
         input.scenario,
         'incomplete',
-        '请输入逾期/起诉基准日对应的 1 年期 LPR（%）（参照 1× LPR 测算，不适用 4 倍上限）。',
+        `请输入${benchmarkKindLabel}对应的 1 年期 LPR（%）（参照 1× LPR 测算，不适用 4 倍上限）。`,
         meta.legalBasis
       );
     }
@@ -669,8 +701,12 @@ function buildPre2020LoanTransitionalResult(params: {
     const interest = roundMoney((principal * (lpr / 100) * days) / 365);
     const total = roundMoney(principal + interest);
     const benchDesc = benchDate
-      ? `基准日 ${benchDate} · 1年期 LPR = ${lpr}%（1× 参照标准；仅作参考：4倍上限为 ${roundRate(lpr * 4)}%，无约定时不得主张上限）`
-      : `未填基准日 · 按所填 1 年期 LPR = ${lpr}%（1× 参照标准；4倍上限 ${roundRate(lpr * 4)}% 仅适用于有约定情形）`;
+      ? `${benchmarkKindLabel} ${benchDate} · 1年期 LPR = ${lpr}%（1× 参照标准；仅作参考：4倍上限为 ${roundRate(lpr * 4)}%，无约定时不得主张上限）`
+      : `未填${benchmarkKindLabel} · 按所填 1 年期 LPR = ${lpr}%（1× 参照标准；4倍上限 ${roundRate(lpr * 4)}% 仅适用于有约定情形）`;
+    const filingDateEarlier =
+      benchmarkKind === 'filing_date' &&
+      parsedBench !== null &&
+      compareCalendarDates(parsedBench, start) < 0;
 
     const memo = `【民间借贷未约定借期内与逾期利率 · 逾期资金占用测算说明】\n依据：《民间借贷规定》第28条第2款第1项（既未约定借期内利率，也未约定逾期利率的，出借人可主张自逾期还款之日起参照当时一年期 LPR 标准计算的利息，不得直接按 4 倍上限主张）。\n基准：${benchDesc}。\n基数：人民币 ${fmtMoney(principal)} 元；期间：${input.startDate} 至 ${input.endDate}（共 ${days} 天）；参照 1× LPR（${lpr}%）测算利息：人民币 ${fmtMoney(interest)} 元；本息暂计：人民币 ${fmtMoney(total)} 元。`;
 
@@ -698,6 +734,12 @@ function buildPre2020LoanTransitionalResult(params: {
       ],
       warnings: [
         `4 倍 LPR（${roundRate(lpr * 4)}%）仅是「有约定利率」时的司法保护上限，未约定利率时严禁生成 4 倍上限诉请！`,
+        ...(benchmarkKind === 'filing_date'
+          ? ['当前按「起诉/参照时点」对应 LPR 试算；《民间借贷规定》第28条第2款第1项表述为「自逾期还款之日起参照当时一年期 LPR」，请核对受诉法院具体取价口径。']
+          : []),
+        ...(filingDateEarlier
+          ? [`注意：所填起诉/参照时点（${benchDate}）早于计息起算日（${input.startDate}），请核实两项日期是否填写准确。`]
+          : []),
       ],
       copyText: memo,
     };

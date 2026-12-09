@@ -183,3 +183,49 @@ export function isExcludedFromDefaultAiMount(
   const { status } = resolveStatuteStatus(meta, asOfDateIso);
   return status !== 'effective';
 }
+
+export const CIVIL_CODE_EFFECTIVE_FROM = '2021-01-01';
+
+/**
+ * 判定《中华人民共和国民法典》本体在给定基准日的效力状态。
+ * 2021-01-01 前保留条文对照，但明确标为「尚未施行（仅供对照）」，不作当时当然适用依据。
+ */
+export function resolveCivilCodeStatus(
+  asOfDateIso: string = getLocalTodayIso()
+): ResolvedStatuteStatus {
+  const base = resolveStatuteStatus(
+    {
+      docId: 'civil-code',
+      familyId: 'civil-code',
+      versionLabel: '2020年通过',
+      publishedOn: '2020-05-28',
+      effectiveFrom: CIVIL_CODE_EFFECTIVE_FROM,
+      effectiveUntil: null,
+    },
+    asOfDateIso
+  );
+  if (base.status === 'not_yet_effective') {
+    return {
+      ...base,
+      badgeText: '尚未施行（2021-01-01起 · 仅供对照）',
+      detailText: `《中华人民共和国民法典》自 ${CIVIL_CODE_EFFECTIVE_FROM} 起施行；截至 ${asOfDateIso} 尚未施行，仅供现行条文对照，不得作为当时法律行为的当然适用依据；跨法衔接请另核《最高法关于适用〈民法典〉时间效力的若干规定》。`,
+    };
+  }
+  return base;
+}
+
+/**
+ * 判断官方核实链接是否仅为数据库门户首页（无具体单篇路径或查询参数），
+ * 以便按钮文案如实显示为「检索入口」而非暗示直达单篇正文。
+ */
+export function isOfficialPortalHomepage(url: string | null | undefined): boolean {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    const normalizedPath = parsed.pathname.replace(/\/+$/, '');
+    const isRootPath = normalizedPath === '' || normalizedPath.toLowerCase() === '/index.html';
+    return isRootPath && !parsed.search && !parsed.hash;
+  } catch {
+    return false;
+  }
+}

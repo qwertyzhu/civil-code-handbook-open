@@ -36,6 +36,7 @@ import {
   loadAiTutorConfig,
   mergeHubAiStatusConfig,
   normalizeAiDestinationKey,
+  normalizeNoteIdSet,
   parseAiCitationSegments,
   redactSensitiveNoteText,
   resolveEffectiveClientApiKey,
@@ -43,6 +44,7 @@ import {
   saveHubAiConfigToServer,
   selectOutboundHistory,
   streamLegalAiAnswer,
+  summarizeAiCitations,
   switchAiProviderConfig,
   type AiContextTarget,
   type AiEvidenceItem,
@@ -65,7 +67,7 @@ interface AiTutorDrawerProps {
   companionItemsById: Map<string, CompanionDocItem>;
   allActiveNotes: UserNoteRecord[];
   onClose: () => void;
-  onJumpCivilArticle: (articleNo: number) => void;
+  onJumpCivilArticle: (articleNo: number, caseId?: string) => void;
   onOpenCompanionDoc: (docId: string, itemId?: string) => void;
   onSaveAiToNote: (
     articleNo: number,
@@ -174,6 +176,8 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   // 个人笔记默认严禁外发：仅发送用户针对当前条文显式勾选的笔记 ID
   const [selectedNoteIds, setSelectedNoteIds] = useState<string[]>([]);
+  // 私密会话代次：关闭抽屉、切条文或退出私密会话后递增，避免重开时静默复用关闭前的旧授权历史
+  const [privateSessionEpoch, setPrivateSessionEpoch] = useState<number>(0);
   const [redactNotes, setRedactNotes] = useState<boolean>(true);
   const [showOutboundPreview, setShowOutboundPreview] = useState<boolean>(false);
   const [keyClearedNotice, setKeyClearedNotice] = useState<string | null>(null);
@@ -208,7 +212,11 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
     return anchorNotes.filter((n) => picked.has(n.id));
   }, [anchorNotes, selectedNoteIds]);
 
-  const privacyMode: AiSessionPrivacyMode = selectedNotes.length > 0 ? 'private' : 'public';
+  const selectedNoteIdList = useMemo(
+    () => normalizeNoteIdSet(selectedNotes.map((n) => n.id)),
+    [selectedNotes]
+  );
+  const privacyMode: AiSessionPrivacyMode = selectedNoteIdList.length > 0 ? 'private' : 'public';
   const destination = useMemo(
     () => describeAiDestination(config, hubStatus),
     [config, hubStatus]
@@ -218,10 +226,15 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
     [config.baseUrl, config.provider]
   );
 
-  // 按「锚定条文 × 标准化目的地 × 公开/私密会话」硬隔离历史，取消勾选或换地址自动切到干净会话
+  // 按「锚定条文 × 标准化目的地 × 精确笔记授权集合 × 私密代次 × 效力基准日」硬隔离历史
   const sessionKey = useMemo(
-    () => buildAiSessionKey(target, config, privacyMode),
-    [target, config, privacyMode]
+    () =>
+      buildAiSessionKey(target, config, privacyMode, {
+        noteIds: selectedNoteIdList,
+        asOfDate,
+        privateEpoch: privateSessionEpoch,
+      }),
+    [target, config, privacyMode, selectedNoteIdList, asOfDate, privateSessionEpoch]
   );
 
   const turns = sessions[sessionKey] || [];
@@ -239,14 +252,34 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
       selectOutboundHistory(turns, {
         privacyMode,
         destinationKey,
+        allowedNoteIds: privacyMode === 'private' ? selectedNoteIdList : undefined,
+        asOfDate,
         maxTurns: 8,
       }),
-    [turns, privacyMode, destinationKey]
+    [turns, privacyMode, destinationKey, selectedNoteIdList, asOfDate]
   );
 
-  // 切换锚定条文或关闭抽屉时，立即清空已勾选笔记与预览状态，不跨条文/跨开关复用附件授权
+  const historySourceNoteLabels = useMemo(() => {
+    const ids = normalizeNoteIdSet(recentHistory.flatMap((t) => t.includedNoteIds || []));
+    if (ids.length === 0) return [];
+    const byId = new Map(allActiveNotes.map((n) => [n.id, n]));
+    return ids.map((id) => {
+      const note = byId.get(id);
+      if (!note) return `笔记 ${id.slice(0, 6)}`;
+      const raw = note.title || '未命名笔记';
+      return redactNotes ? redactSensitiveNoteText(raw) : raw;
+    });
+  }, [recentHistory, allActiveNotes, redactNotes]);
+
+  const exitPrivateSession = () => {
+    setSelectedNoteIds([]);
+    setPrivateSessionEpoch((e) => e + 1);
+  };
+
+  // 切换锚定条文或关闭抽屉时，立即清空已勾选笔记并推进私密代次，重开时不默许旧授权历史
   useEffect(() => {
     setSelectedNoteIds([]);
+    setPrivateSessionEpoch((e) => e + 1);
     setShowOutboundPreview(false);
     setPendingNoteSave(null);
   }, [anchorId]);
@@ -254,6 +287,7 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
   useEffect(() => {
     if (!open) {
       setSelectedNoteIds([]);
+      setPrivateSessionEpoch((e) => e + 1);
       setShowOutboundPreview(false);
       setPendingNoteSave(null);
       setKeyClearedNotice(null);
@@ -367,7 +401,7 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
       return;
     }
     if (ev.kind === 'case' && typeof ev.linkedArticleNo === 'number') {
-      onJumpCivilArticle(ev.linkedArticleNo);
+      onJumpCivilArticle(ev.linkedArticleNo, ev.caseId);
     }
   };
 
@@ -417,17 +451,21 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
     if (!q || !target || streaming) return;
 
     const effectiveNotes = opts?.forcePublicOnly ? [] : selectedNotes;
+    const includedIds = normalizeNoteIdSet(effectiveNotes.map((n) => n.id));
     const effectivePrivacy: AiSessionPrivacyMode =
-      effectiveNotes.length > 0 ? 'private' : 'public';
+      includedIds.length > 0 ? 'private' : 'public';
     if (opts?.forcePublicOnly && selectedNoteIds.length > 0) {
-      setSelectedNoteIds([]);
+      exitPrivateSession();
     }
-    const activeSessionKey = buildAiSessionKey(target, config, effectivePrivacy);
+    const activeSessionKey = buildAiSessionKey(target, config, effectivePrivacy, {
+      noteIds: includedIds,
+      asOfDate,
+      privateEpoch: privateSessionEpoch,
+    });
     const bundle = buildAiEvidence(target, articlesByNo, companionItemsById, asOfDate);
 
     setErrorMsg(null);
     setInput('');
-    const includedIds = effectiveNotes.map((n) => n.id);
     const now = Date.now();
     const userTurn: ChatTurn = {
       id: `u-${now}`,
@@ -438,6 +476,7 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
       privacyMode: effectivePrivacy,
       providerHost: destination.hostLabel,
       destinationKey,
+      asOfDate,
     };
     const assistantId = `a-${now + 1}`;
     const assistantTurn: ChatTurn = {
@@ -450,6 +489,7 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
       privacyMode: effectivePrivacy,
       providerHost: destination.hostLabel,
       destinationKey,
+      asOfDate,
       evidence: bundle.items,
     };
 
@@ -457,6 +497,8 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
     const safePrevTurns = selectOutboundHistory(rawPrevTurns, {
       privacyMode: effectivePrivacy,
       destinationKey,
+      allowedNoteIds: effectivePrivacy === 'private' ? includedIds : undefined,
+      asOfDate,
       maxTurns: 8,
     });
     setSessions((prev) => ({
@@ -488,6 +530,8 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
         history: safePrevTurns,
         userQuestion: q,
         privacyMode: effectivePrivacy,
+        allowedNoteIds: effectivePrivacy === 'private' ? includedIds : undefined,
+        asOfDate,
         signal: ac.signal,
         onDelta: (delta, thinkingDelta) => {
           setSessions((prev) => {
@@ -618,6 +662,17 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
             </button>
           </div>
         </div>
+
+        {/* 历史/未施行基准日效力警示条 */}
+        {evidenceBundle?.hasTargetNonEffectiveWarning && evidenceBundle.targetWarningText && (
+          <div className="px-4 py-2 bg-amber-50 border-b border-amber-200 text-[11px] text-amber-950 leading-snug shrink-0 flex items-start gap-1.5">
+            <ShieldAlert className="w-3.5 h-3.5 shrink-0 text-amber-700 mt-0.5" />
+            <span>
+              基准日 <strong>{evidenceBundle.asOfDate}</strong>：当前主法或关联《民法典》条文
+              <strong>尚未施行或非现行有效，仅供对照</strong>，不作为当时当然适用依据（切换基准日已自动隔离会话）。
+            </span>
+          </div>
+        )}
 
         {/* 未配置模型时的轻量引导条（不默认铺开整块表单） */}
         {!isAiConfigured && !showSettings && (
@@ -875,36 +930,59 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
 
                 {t.content && !(streaming && tIdx === turns.length - 1) && (
                   <div className="pt-2.5 border-t border-slate-100 space-y-2 text-xs">
-                    {t.evidence && t.evidence.length > 0 && (
-                      <div className="rounded-lg bg-slate-50 border border-slate-200/80 px-2.5 py-2 space-y-1.5">
-                        <div className="flex items-center justify-between gap-2 text-[10px] text-slate-600 flex-wrap">
-                          <span className="font-semibold text-slate-800">
-                            本轮法源已定位（{t.evidence.length} 项 · 基准日 {t.evidence[0].asOfDate}）
-                          </span>
-                          <span>模型解释与推理仍待人工核对，不作为权威原文</span>
+                    {t.evidence && t.evidence.length > 0 && (() => {
+                      const citeSummary = summarizeAiCitations(t.content, t.evidence);
+                      const statusLabel =
+                        citeSummary.status === 'grounded'
+                          ? `回答引用已定位 ${citeSummary.verifiedCount} 处（仅表示编号在清单内）`
+                          : citeSummary.status === 'mixed'
+                          ? `已定位 ${citeSummary.verifiedCount} 处 · 另含 ${citeSummary.unverifiedCount} 处未挂载标记待核实`
+                          : citeSummary.status === 'unverified_only'
+                          ? `含 ${citeSummary.unverifiedCount} 处未挂载引用标记（均未自动核验）`
+                          : '回答未使用可定位引用标记（未自动核验）';
+                      const statusTone =
+                        citeSummary.status === 'grounded'
+                          ? 'text-emerald-800'
+                          : citeSummary.status === 'no_citations'
+                          ? 'text-slate-700'
+                          : 'text-amber-900';
+                      return (
+                        <div className="rounded-lg bg-slate-50 border border-slate-200/80 px-2.5 py-2 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2 text-[10px] text-slate-600 flex-wrap">
+                            <span className={`font-semibold ${statusTone}`}>{statusLabel}</span>
+                            <span>
+                              本轮挂载 {t.evidence.length} 项 · 基准日 {t.evidence[0].asOfDate} · 模型解释仍待人工核对
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {t.evidence.map((ev) => (
+                              <button
+                                key={ev.sourceId}
+                                type="button"
+                                onClick={() => handleOpenEvidence(ev)}
+                                title={
+                                  ev.kind === 'case'
+                                    ? `展开定位${ev.isTeachingExample ? '教学示例' : '官方发布案例'}：${ev.label}`
+                                    : `查看原文：${ev.label}`
+                                }
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white hover:bg-amber-50 border border-slate-200 hover:border-amber-300 text-[11px] text-slate-800 font-medium transition"
+                              >
+                                <span className="font-mono font-bold text-amber-800">{ev.sourceId}</span>
+                                <span className="truncate max-w-[160px]">{ev.shortLabel}</span>
+                                {ev.effectiveStatus && ev.effectiveStatus !== 'effective' && (
+                                  <span className="text-[10px] text-amber-800">({ev.effectiveBadge})</span>
+                                )}
+                                {ev.kind === 'case' && (
+                                  <span className="text-[10px] text-slate-500">
+                                    ({ev.isTeachingExample ? '非实录示例' : '官方案例'})
+                                  </span>
+                                )}
+                              </button>
+                            ))}
+                          </div>
                         </div>
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          {t.evidence.map((ev) => (
-                            <button
-                              key={ev.sourceId}
-                              type="button"
-                              onClick={() => handleOpenEvidence(ev)}
-                              title={`查看原文：${ev.label}`}
-                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white hover:bg-amber-50 border border-slate-200 hover:border-amber-300 text-[11px] text-slate-800 font-medium transition"
-                            >
-                              <span className="font-mono font-bold text-amber-800">{ev.sourceId}</span>
-                              <span className="truncate max-w-[160px]">{ev.shortLabel}</span>
-                              {ev.effectiveStatus && ev.effectiveStatus !== 'effective' && (
-                                <span className="text-[10px] text-amber-800">({ev.effectiveBadge})</span>
-                              )}
-                              {ev.isTeachingExample && (
-                                <span className="text-[10px] text-slate-500">(示例)</span>
-                              )}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
+                      );
+                    })()}
 
                     {pendingNoteSave?.turn.id === t.id && (
                       <div className="rounded-lg bg-amber-50 border border-amber-300 p-2.5 space-y-2">
@@ -1058,11 +1136,11 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
             <div className="flex items-center justify-between gap-2 flex-wrap rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-amber-950">
               <span className="flex items-center gap-1.5">
                 <ShieldAlert className="w-3.5 h-3.5 shrink-0 text-amber-700" />
-                当前处于「含私密笔记会话」（与公开会话独立隔离）；取消全部勾选后将自动切回干净的公开学习会话。
+                私密会话已绑定当前 {selectedNoteIdList.length} 条勾选笔记与基准日 {asOfDate}；换选笔记、改基准日或关闭抽屉都会自动开新会话。
               </span>
               <button
                 type="button"
-                onClick={() => setSelectedNoteIds([])}
+                onClick={exitPrivateSession}
                 className="px-2 py-0.5 rounded bg-amber-900 text-white font-semibold shrink-0 hover:bg-amber-800"
               >
                 切回公开会话
@@ -1071,33 +1149,72 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
           )}
 
           {showOutboundPreview && (
-            <div className="rounded-xl bg-white border border-slate-200 p-2.5 space-y-2 max-h-64 overflow-y-auto">
-              <div className="text-slate-600">{destination.warning}</div>
-              <div className="rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-1.5 space-y-1 text-[10px] text-slate-700">
-                <div>
-                  <strong>实际目标：</strong>{destination.destinationKey || '未配置'}（{destination.credentialLabel}）
+            <div className="rounded-xl bg-white border border-slate-200 p-2.5 space-y-2 max-h-72 overflow-y-auto">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 text-[10px]">
+                <div className="rounded-lg bg-slate-50 border border-slate-200 px-2 py-1.5 min-w-0">
+                  <div className="text-slate-500">目的地</div>
+                  <div className="font-semibold text-slate-900 truncate" title={destination.destinationKey || '未配置'}>
+                    {destination.destinationKey || '未配置'}
+                  </div>
+                  <div className="text-slate-500 truncate">{destination.credentialLabel}</div>
                 </div>
-                <div>
-                  <strong>随请求历史：</strong>{recentHistory.length} 条（{privacyMode === 'private' ? '仅限本目的地私密会话' : '仅限本目的地公开会话，不含任何私密轮次'}）
+                <div className={`rounded-lg border px-2 py-1.5 min-w-0 ${selectedNotes.length > 0 ? 'bg-amber-50 border-amber-200' : 'bg-slate-50 border-slate-200'}`}>
+                  <div className="text-slate-500">附带笔记</div>
+                  <div className="font-semibold text-slate-900">
+                    {selectedNotes.length > 0
+                      ? `${selectedNotes.length} 条（${redactNotes ? '正则脱敏开' : '未脱敏'}）`
+                      : '0 条（仅公开法源）'}
+                  </div>
+                  <div className="text-slate-500 truncate">换选笔记自动开启干净会话</div>
                 </div>
-                {input.trim() && (
-                  <div className="truncate">
-                    <strong>待发问题：</strong>{input.trim()}
+                <div className="rounded-lg bg-slate-50 border border-slate-200 px-2 py-1.5 min-w-0">
+                  <div className="text-slate-500">随发历史 · 基准日 {asOfDate}</div>
+                  <div className="font-semibold text-slate-900">{recentHistory.length} 条</div>
+                  <div className="text-slate-500 truncate" title={historySourceNoteLabels.join('、') || '不含任何私密笔记来源'}>
+                    {historySourceNoteLabels.length > 0
+                      ? `来源：${historySourceNoteLabels.join('、')}`
+                      : privacyMode === 'private'
+                      ? '本授权集合新会话'
+                      : '仅公开历史，零私密轮次'}
                   </div>
-                )}
-                {evidenceBundle && (
-                  <div>
-                    <strong>挂载公开法源（{evidenceBundle.items.length} 项 · 基准日 {evidenceBundle.asOfDate}）：</strong>
-                    {evidenceBundle.items.map((e) => `${e.sourceId} ${e.shortLabel}`).join('、')}
-                  </div>
-                )}
-                {evidenceBundle && evidenceBundle.unverifiedStatusLabels.length > 0 && (
-                  <div className="text-amber-800">
-                    <strong>未默认挂载（效力待核实）：</strong>
-                    {evidenceBundle.unverifiedStatusLabels.join('、')}
-                  </div>
-                )}
+                </div>
               </div>
+              <div className="text-[10px] text-slate-500">{destination.warning}</div>
+              {input.trim() && (
+                <div className="rounded-lg bg-slate-50 border border-slate-200 px-2 py-1 text-[10px] text-slate-700 truncate">
+                  <strong>待发问题：</strong>{input.trim()}
+                </div>
+              )}
+              {evidenceBundle && (
+                <details className="rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-1.5 text-[10px] text-slate-700">
+                  <summary className="cursor-pointer font-semibold text-slate-800 select-none">
+                    查看随发公开法源清单（{evidenceBundle.items.length} 项 · 基准日 {evidenceBundle.asOfDate}
+                    {evidenceBundle.hasTargetNonEffectiveWarning ? ' · 含未施行/非现行提示' : ''}）
+                  </summary>
+                  <ul className="mt-1.5 space-y-1 border-t border-slate-200/70 pt-1.5">
+                    {evidenceBundle.items.map((e) => (
+                      <li key={e.sourceId} className="flex items-center justify-between gap-2">
+                        <span className="truncate">
+                          <strong className="font-mono text-amber-800">{e.sourceId}</strong> {e.shortLabel}
+                        </span>
+                        <span className="text-slate-500 shrink-0">
+                          {e.kind === 'case'
+                            ? e.isTeachingExample
+                              ? '教学示例'
+                              : '官方案例'
+                            : e.effectiveBadge || '已挂载'}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                  {evidenceBundle.unverifiedStatusLabels.length > 0 && (
+                    <div className="mt-1.5 pt-1 border-t border-amber-200 text-amber-800">
+                      <strong>未默认挂载（效力待核实）：</strong>
+                      {evidenceBundle.unverifiedStatusLabels.join('、')}
+                    </div>
+                  )}
+                </details>
+              )}
               <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-2">
                 <span className="font-bold text-slate-800">
                   显式选择要随本次提问发送的个人笔记（默认全不选）：

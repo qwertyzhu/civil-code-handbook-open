@@ -6,7 +6,7 @@ const CORE_ASSETS = Array.from(new Set([
   './index.html',
   './manifest.webmanifest',
   './icon.svg',
-  './data/corpus.json?v=20261209-open-v101',
+  './data/corpus.json?v=20261209-open-v102',
   ...BUILD.assets,
 ]));
 
